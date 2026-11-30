@@ -46,15 +46,15 @@ export default function AdminDashboardClient() {
       const data = await getDashboard(period)
       setSummary(data.ringkasan)
       setGrafik(data.grafik_7_hari ?? [])
-    } catch (err: any) {
-      setError(err.message || 'Gagal memuat data dashboard.')
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Gagal memuat data dashboard.')
     } finally {
       setLoading(false)
     }
   }, [period])
 
   useEffect(() => {
-    loadDashboard()
+    void loadDashboard()
   }, [loadDashboard, period])
 
   if (loading) {
