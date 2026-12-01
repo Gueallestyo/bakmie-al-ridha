@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { signOut } from '@/features/auth/auth-actions'
-import { getDashboard } from '@/lib/api/admin'
 import MobileAdminDrawer from '@/components/layout/mobile-admin-drawer'
 
 type PeriodKey = 'hari_ini' | 'bulan_ini'
@@ -17,14 +16,239 @@ interface DashboardSummary {
   rekap_metode_pembayaran: { tunai: number; qris: number }
 }
 
-interface GrafikItem {
-  hari: string
-  tanggal: string
+interface GrafikSeriesItem {
+  label: string
+  sublabel: string
   omzet: number
+  transaksi: number
+}
+
+interface TransaksiLaporanItem {
+  id_pesanan: string
+  nomor_pesanan: string
+  waktu: string
+  jenis_pesanan: string
+  nomor_meja: string | null
+  metode_pembayaran: string
+  total_harga: number
+  rincian_menu: string
+}
+
+interface DashboardApiResponse {
+  periode: PeriodKey
+  tanggal_cetak: string
+  ringkasan: DashboardSummary
+  grafik_series: GrafikSeriesItem[]
+  transaksi_laporan: TransaksiLaporanItem[]
 }
 
 function formatRupiah(angka: number): string {
   return `Rp${angka.toLocaleString('id-ID')}`
+}
+
+function sanitizePdfText(text: string): string {
+  return text
+    .replace(/[^\x20-\x7E]/g, ' ')
+    .replace(/\\/g, '\\\\')
+    .replace(/\(/g, '\\(')
+    .replace(/\)/g, '\\)')
+}
+
+function wrapText(text: string, maxChars: number): string[] {
+  if (text.length <= maxChars) return [text]
+  const words = text.split(' ')
+  const lines: string[] = []
+  let current = ''
+
+  for (const word of words) {
+    if (!current) {
+      current = word.slice(0, maxChars)
+    } else if (current.length + 1 + word.length <= maxChars) {
+      current += ` ${word}`
+    } else {
+      lines.push(current)
+      current = word.slice(0, maxChars)
+    }
+  }
+  if (current) lines.push(current)
+  return lines
+}
+
+function buildLaporanPdfBlob(params: {
+  periodeLabel: string
+  tanggalCetak: string
+  summary: DashboardSummary
+  transaksiList: TransaksiLaporanItem[]
+}): Blob {
+  const { periodeLabel, tanggalCetak, summary, transaksiList } = params
+  const pageWidth = 595
+  const pageHeight = 842
+  const marginLeft = 40
+  const startY = 795
+  const minY = 50
+  const lineHeight = 14
+
+  const pagesContent: string[][] = [[]]
+  let currentY = startY
+
+  const addLine = (
+    text: string,
+    options?: {
+      bold?: boolean
+      size?: number
+      x?: number
+      gapAfter?: number
+    },
+  ) => {
+    const size = options?.size ?? 10
+    const x = options?.x ?? marginLeft
+    const fontKey = options?.bold ? '/F2' : '/F1'
+    const gap = options?.gapAfter ?? lineHeight
+
+    if (currentY - gap < minY) {
+      pagesContent.push([])
+      currentY = startY
+    }
+
+    const safe = sanitizePdfText(text)
+    pagesContent[pagesContent.length - 1].push(
+      `BT ${fontKey} ${size} Tf ${x} ${currentY} Td (${safe}) Tj ET`,
+    )
+    currentY -= gap
+  }
+
+  const addDivider = (gapAfter = 10) => {
+    if (currentY - gapAfter < minY) {
+      pagesContent.push([])
+      currentY = startY
+    }
+    pagesContent[pagesContent.length - 1].push(
+      `0.85 0.85 0.85 RG 1 w ${marginLeft} ${currentY + 4} m ${pageWidth - marginLeft} ${currentY + 4} l S`,
+    )
+    currentY -= gapAfter
+  }
+
+  // Header Dokumen
+  addLine('BAKMIE AL-RIDHA', { bold: true, size: 16, gapAfter: 18 })
+  addLine(`LAPORAN PENJUALAN & OMZET (${periodeLabel.toUpperCase()})`, {
+    bold: true,
+    size: 12,
+    gapAfter: 15,
+  })
+  addLine(`Dicetak pada: ${tanggalCetak}`, { size: 9, gapAfter: 12 })
+  addDivider(14)
+
+  // Ringkasan Periode
+  addLine('RINGKASAN PENDAPATAN (TRANSAKSI DIBAYAR)', {
+    bold: true,
+    size: 10.5,
+    gapAfter: 15,
+  })
+  addLine(`Total Omzet          : ${formatRupiah(summary.omzet)}`, {
+    bold: true,
+    size: 10,
+  })
+  addLine(`Jumlah Transaksi     : ${summary.transaksi} pesanan dibayar`, {
+    size: 10,
+  })
+  addLine(`Total Porsi Terjual  : ${summary.porsi_terjual} porsi`, {
+    size: 10,
+  })
+  addLine(
+    `Menu Terlaris        : ${summary.menu_terlaris.nama} (${summary.menu_terlaris.porsi} porsi)`,
+    { size: 10 },
+  )
+  addLine(
+    `Pembayaran Tunai     : ${formatRupiah(summary.rekap_metode_pembayaran.tunai)}`,
+    { size: 10 },
+  )
+  addLine(
+    `Pembayaran QRIS      : ${formatRupiah(summary.rekap_metode_pembayaran.qris)}`,
+    { size: 10, gapAfter: 14 },
+  )
+  addDivider(14)
+
+  // Rincian Transaksi
+  addLine('RINCIAN TRANSAKSI DIBAYAR', {
+    bold: true,
+    size: 10.5,
+    gapAfter: 15,
+  })
+
+  if (transaksiList.length === 0) {
+    addLine(
+      `Belum ada transaksi berstatus Dibayar pada periode ${periodeLabel}.`,
+      { size: 9.5, gapAfter: 14 },
+    )
+  } else {
+    transaksiList.forEach((trx, index) => {
+      const lokasi =
+        trx.jenis_pesanan === 'Dine-in' && trx.nomor_meja
+          ? `Dine-in (Meja ${trx.nomor_meja})`
+          : trx.jenis_pesanan
+      addLine(
+        `${index + 1}. No. ${trx.nomor_pesanan} | ${trx.waktu} | ${lokasi} | ${trx.metode_pembayaran} | ${formatRupiah(trx.total_harga)}`,
+        { bold: true, size: 9.5, gapAfter: 13 },
+      )
+      const wrappedItems = wrapText(`   Menu: ${trx.rincian_menu}`, 88)
+      wrappedItems.forEach((line, lineIdx) => {
+        addLine(line, {
+          size: 9,
+          gapAfter: lineIdx === wrappedItems.length - 1 ? 14 : 12,
+        })
+      })
+    })
+  }
+
+  // Susun objek PDF 1.4
+  const objects: string[] = []
+  const addObject = (body: string): number => {
+    objects.push(body)
+    return objects.length
+  }
+
+  const catalogObjId = addObject('') // placeholder 1
+  const pagesObjId = addObject('') // placeholder 2
+  const fontRegularId = addObject(
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  )
+  const fontBoldId = addObject(
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>',
+  )
+
+  const pageObjIds: number[] = []
+  for (const pageLines of pagesContent) {
+    const streamData = pageLines.join('\n')
+    const contentId = addObject(
+      `<< /Length ${streamData.length} >>\nstream\n${streamData}\nendstream`,
+    )
+    const pageId = addObject(
+      `<< /Type /Page /Parent ${pagesObjId} 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight}] /Resources << /Font << /F1 ${fontRegularId} 0 R /F2 ${fontBoldId} 0 R >> >> /Contents ${contentId} 0 R >>`,
+    )
+    pageObjIds.push(pageId)
+  }
+
+  objects[catalogObjId - 1] = `<< /Type /Catalog /Pages ${pagesObjId} 0 R >>`
+  objects[pagesObjId - 1] =
+    `<< /Type /Pages /Kids [${pageObjIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageObjIds.length} >>`
+
+  let pdf = '%PDF-1.4\n'
+  const offsets: number[] = [0]
+
+  for (let i = 0; i < objects.length; i++) {
+    offsets.push(pdf.length)
+    pdf += `${i + 1} 0 obj\n${objects[i]}\nendobj\n`
+  }
+
+  const xrefStart = pdf.length
+  pdf += `xref\n0 ${objects.length + 1}\n`
+  pdf += '0000000000 65535 f \n'
+  for (let i = 1; i <= objects.length; i++) {
+    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`
+  }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root ${catalogObjId} 0 R >>\nstartxref\n${xrefStart}\n%%EOF`
+
+  return new Blob([pdf], { type: 'application/pdf' })
 }
 
 export default function AdminDashboardClient() {
@@ -33,21 +257,41 @@ export default function AdminDashboardClient() {
   const [periodOpen, setPeriodOpen] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
+  const [printingPdf, setPrintingPdf] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [pdfNotice, setPdfNotice] = useState<string | null>(null)
 
   const [summary, setSummary] = useState<DashboardSummary | null>(null)
-  const [grafik, setGrafik] = useState<GrafikItem[]>([])
+  const [grafik, setGrafik] = useState<GrafikSeriesItem[]>([])
+  const [transaksiLaporan, setTransaksiLaporan] = useState<
+    TransaksiLaporanItem[]
+  >([])
+  const [tanggalCetak, setTanggalCetak] = useState<string>('')
+  const [selectedPointIdx, setSelectedPointIdx] = useState<number | null>(null)
 
   const loadDashboard = useCallback(async () => {
     setLoading(true)
     setError(null)
+    setSelectedPointIdx(null)
     try {
-      const data = await getDashboard(period)
+      const res = await fetch(`/api/admin/dashboard?periode=${period}`, {
+        cache: 'no-store',
+      })
+      const data = (await res.json()) as DashboardApiResponse & {
+        error?: string
+      }
+      if (!res.ok) {
+        throw new Error(data.error || 'Gagal memuat data dashboard.')
+      }
       setSummary(data.ringkasan)
-      setGrafik(data.grafik_7_hari ?? [])
+      setGrafik(data.grafik_series ?? [])
+      setTransaksiLaporan(data.transaksi_laporan ?? [])
+      setTanggalCetak(data.tanggal_cetak ?? '')
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Gagal memuat data dashboard.')
+      setError(
+        err instanceof Error ? err.message : 'Gagal memuat data dashboard.',
+      )
     } finally {
       setLoading(false)
     }
@@ -55,7 +299,46 @@ export default function AdminDashboardClient() {
 
   useEffect(() => {
     void loadDashboard()
-  }, [loadDashboard, period])
+  }, [loadDashboard])
+
+  function handleCetakLaporanPdf() {
+    if (!summary || printingPdf) return
+    setPrintingPdf(true)
+    setPdfNotice(null)
+
+    try {
+      const periodeText = period === 'hari_ini' ? 'Hari Ini' : 'Bulan Ini'
+      const blob = buildLaporanPdfBlob({
+        periodeLabel: periodeText,
+        tanggalCetak:
+          tanggalCetak ||
+          new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }),
+        summary,
+        transaksiList: transaksiLaporan,
+      })
+
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      const fileSlug = period === 'hari_ini' ? 'hari-ini' : 'bulan-ini'
+      const todaySlug = new Date()
+        .toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' })
+        .replace(/-/g, '')
+      link.href = url
+      link.download = `Laporan-Bakmie-Al-Ridha-${fileSlug}-${todaySlug}.pdf`
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500)
+
+      setPdfNotice(
+        `Laporan PDF (${periodeText}) berhasil dibuat dan diunduh.`,
+      )
+    } catch {
+      setError('Gagal membuat file PDF laporan.')
+    } finally {
+      setPrintingPdf(false)
+    }
+  }
 
   if (loading) {
     return (
@@ -72,7 +355,8 @@ export default function AdminDashboardClient() {
           <h1 className="text-xl font-bold text-zinc-900">Gagal Memuat</h1>
           <p className="text-zinc-600 mt-2">{error}</p>
           <button
-            onClick={() => loadDashboard()}
+            type="button"
+            onClick={() => void loadDashboard()}
             className="mt-4 px-4 py-2 border border-red-200 rounded-lg text-red-700 hover:bg-red-50 transition-colors"
           >
             Coba Lagi
@@ -83,23 +367,36 @@ export default function AdminDashboardClient() {
   }
 
   const currentSummary = summary
-  const chartWidth = 310
-  const chartHeight = 115
-  const padX = 14
-  const padTop = 14
-  const padBottom = 14
-  const maxVal = 1600000
-  const minVal = 500000
+
+  // Metrik grafik:
+  // - 'hari_ini': jumlah pesanan per jam (semakin ramai semakin tinggi)
+  // - 'bulan_ini': omzet harian per tanggal sepanjang bulan berjalan
+  const metricValues = grafik.map((item) =>
+    period === 'hari_ini' ? item.transaksi : item.omzet,
+  )
+  const rawMax = metricValues.length > 0 ? Math.max(...metricValues) : 0
+  const maxVal = rawMax > 0 ? rawMax : 1
+  const minVal = 0
+
+  // Lebar dinamis agar grafik bisa di-scroll horizontal dengan nyaman di layar mobile
+  const stepWidth = period === 'hari_ini' ? 54 : 44
+  const padX = 24
+  const padTop = 24
+  const padBottom = 26
+  const chartHeight = 152
+  const chartWidth = Math.max(
+    330,
+    padX * 2 + Math.max(1, grafik.length - 1) * stepWidth,
+  )
 
   const points = grafik.map((item, idx) => {
+    const val = period === 'hari_ini' ? item.transaksi : item.omzet
     const x =
       padX + (idx * (chartWidth - padX * 2)) / (grafik.length - 1 || 1)
-    const ratio =
-      grafik.length > 0
-        ? (item.omzet - minVal) / (maxVal - minVal)
-        : 0
-    const y = chartHeight - padBottom - ratio * (chartHeight - padTop - padBottom)
-    return { ...item, x, y }
+    const ratio = rawMax > 0 ? (val - minVal) / (maxVal - minVal) : 0
+    const y =
+      chartHeight - padBottom - ratio * (chartHeight - padTop - padBottom)
+    return { ...item, val, x, y }
   })
 
   const linePath = points
@@ -109,7 +406,15 @@ export default function AdminDashboardClient() {
     )
     .join(' ')
 
-  const areaPath = `${linePath} L ${points[points.length - 1]?.x?.toFixed(1) ?? 0} ${chartHeight - padBottom} L ${points[0]?.x?.toFixed(1) ?? 0} ${chartHeight - padBottom} Z`
+  const areaPath =
+    points.length > 0
+      ? `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${chartHeight - padBottom} L ${points[0].x.toFixed(1)} ${chartHeight - padBottom} Z`
+      : ''
+
+  const activePoint =
+    selectedPointIdx !== null && points[selectedPointIdx]
+      ? points[selectedPointIdx]
+      : null
 
   async function handleLogout() {
     setSigningOut(true)
@@ -117,8 +422,7 @@ export default function AdminDashboardClient() {
     router.replace('/auth/login')
   }
 
-  const periodLabel =
-    period === 'hari_ini' ? 'Hari ini' : 'Bulan ini'
+  const periodLabel = period === 'hari_ini' ? 'Hari ini' : 'Bulan ini'
 
   return (
     <div className="min-h-screen bg-[#F9F7F6] flex justify-center">
@@ -207,21 +511,22 @@ export default function AdminDashboardClient() {
                   {[
                     { key: 'hari_ini', label: 'Hari ini' },
                     { key: 'bulan_ini', label: 'Bulan ini' },
-                  ].map((key) => (
+                  ].map((item) => (
                     <button
-                      key={key.key}
+                      key={item.key}
                       type="button"
                       onClick={() => {
-                        setPeriod(key.key as PeriodKey)
+                        setPeriod(item.key as PeriodKey)
                         setPeriodOpen(false)
+                        setPdfNotice(null)
                       }}
                       className={`w-full text-left px-3.5 py-2 text-xs font-medium transition-colors ${
-                        period === key.key
+                        period === item.key
                           ? 'bg-red-50 text-[#C62828] font-semibold'
                           : 'text-zinc-700 hover:bg-zinc-50'
                       }`}
                     >
-                      {key.label}
+                      {item.label}
                     </button>
                   ))}
                 </div>
@@ -233,7 +538,7 @@ export default function AdminDashboardClient() {
             <div className="grid grid-cols-2 gap-3">
               <div className="rounded-2xl p-3.5 bg-gradient-to-br from-[#D32F2F] via-[#B71C1C] to-[#8C1317] text-white shadow-sm">
                 <p className="text-[11px] text-red-100 font-medium">
-                  Omzet {period === 'hari_ini' ? 'hari ini' : 'periode ini'}
+                  Omzet {period === 'hari_ini' ? 'hari ini' : 'bulan ini'}
                 </p>
                 <p className="text-[19px] font-extrabold tracking-tight mt-1 leading-snug">
                   {formatRupiah(currentSummary.omzet)}
@@ -280,9 +585,7 @@ export default function AdminDashboardClient() {
               </div>
 
               <div className="rounded-2xl p-3.5 bg-[#E3F2FD] text-[#1E40AF]">
-                <p className="text-[11px] font-medium text-[#1E40AF]">
-                  Tunai
-                </p>
+                <p className="text-[11px] font-medium text-[#1E40AF]">Tunai</p>
                 <p className="text-[19px] font-extrabold tracking-tight mt-0.5 leading-snug">
                   {formatRupiah(currentSummary.rekap_metode_pembayaran.tunai)}
                 </p>
@@ -292,9 +595,7 @@ export default function AdminDashboardClient() {
               </div>
 
               <div className="rounded-2xl p-3.5 bg-[#FCE7F3] text-[#BE123C]">
-                <p className="text-[11px] font-medium text-[#BE123C]">
-                  QRIS
-                </p>
+                <p className="text-[11px] font-medium text-[#BE123C]">QRIS</p>
                 <p className="text-[19px] font-extrabold tracking-tight mt-0.5 leading-snug">
                   {formatRupiah(currentSummary.rekap_metode_pembayaran.qris)}
                 </p>
@@ -318,8 +619,9 @@ export default function AdminDashboardClient() {
 
             <button
               type="button"
-              onClick={() => setPeriod('hari_ini')}
-              className="h-11 rounded-full border-[1.5px] border-[#C62828] bg-white text-[#C62828] text-[13px] font-bold flex items-center justify-center gap-2 hover:bg-red-50/60 transition-colors"
+              onClick={handleCetakLaporanPdf}
+              disabled={printingPdf}
+              className="h-11 rounded-full border-[1.5px] border-[#C62828] bg-white text-[#C62828] text-[13px] font-bold flex items-center justify-center gap-2 hover:bg-red-50/60 disabled:opacity-60 transition-colors"
             >
               <svg
                 width="15"
@@ -329,80 +631,160 @@ export default function AdminDashboardClient() {
                 stroke="currentColor"
                 strokeWidth="2.2"
                 strokeLinecap="round"
+                strokeLinejoin="round"
               >
-                <line x1="8" y1="6" x2="21" y2="6" />
-                <line x1="8" y1="12" x2="21" y2="12" />
-                <line x1="8" y1="18" x2="21" y2="18" />
-                <circle cx="4" cy="6" r="1" fill="currentColor" />
-                <circle cx="4" cy="12" r="1" fill="currentColor" />
-                <circle cx="4" cy="18" r="1" fill="currentColor" />
+                <polyline points="6 9 6 2 18 2 18 9" />
+                <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+                <rect x="6" y="14" width="12" height="8" />
               </svg>
-              <span>Lihat Laporan</span>
+              <span>{printingPdf ? 'Mencetak…' : 'Cetak Laporan'}</span>
             </button>
           </div>
 
+          {pdfNotice && (
+            <div
+              role="status"
+              className="rounded-xl border border-[#BDE5C8] bg-[#E3F5E8] px-3.5 py-2 text-[11.5px] font-semibold text-[#1D7A36]"
+            >
+              {pdfNotice}
+            </div>
+          )}
+
           <section className="rounded-2xl border border-[#F3E2DF] bg-white p-4 shadow-[0_1px_3px_rgba(183,28,28,0.04)]">
-            <h3 className="text-[15px] font-bold text-zinc-900">
-              Ringkasan Penjualan
-            </h3>
-            <p className="text-[11.5px] text-zinc-500 mt-0.5">
-              Omzet periode · hanya transaksi Dibayar
-            </p>
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-[15px] font-bold text-zinc-900">
+                  Ringkasan Penjualan
+                </h3>
+                <p className="text-[11.5px] text-zinc-500 mt-0.5">
+                  {period === 'hari_ini'
+                    ? 'Keramaian pesanan per jam (09.00 - 22.00 WIB)'
+                    : 'Tren omzet harian sepanjang bulan ini'}
+                </p>
+              </div>
+              <span className="text-[10.5px] text-[#B82025] bg-[#FBE9E7] px-2.5 py-1 rounded-full font-semibold shrink-0">
+                Geser →
+              </span>
+            </div>
 
-            <div className="mt-3">
-              <svg
-                viewBox={`0 0 ${chartWidth} ${chartHeight}`}
-                className="w-full h-32 overflow-visible"
-                role="img"
-                aria-label="Grafik omzet periode"
-              >
-                <defs>
-                  <linearGradient id="salesFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#C62828" stopOpacity="0.18" />
-                    <stop offset="100%" stopColor="#C62828" stopOpacity="0.02" />
-                  </linearGradient>
-                </defs>
+            {activePoint && (
+              <div className="mt-2.5 rounded-xl bg-[#FDF4F3] border border-[#F3E2DF] px-3 py-2 text-[11.5px] flex items-center justify-between gap-2">
+                <span className="font-semibold text-zinc-800">
+                  {activePoint.sublabel}
+                </span>
+                <span className="font-bold text-[#B82025]">
+                  {activePoint.transaksi} pesanan ·{' '}
+                  {formatRupiah(activePoint.omzet)}
+                </span>
+              </div>
+            )}
 
-                {[22, 56, 90].map((yPos) => (
-                  <line
-                    key={yPos}
-                    x1={padX}
-                    y1={yPos}
-                    x2={chartWidth - padX}
-                    y2={yPos}
-                    stroke="#EAD7D5"
-                    strokeWidth="1"
-                  />
-                ))}
+            {/* Area grafik bisa di-scroll ke kanan dan ke kiri */}
+            <div className="mt-3 overflow-x-auto pb-1">
+              <div style={{ width: `${chartWidth}px` }}>
+                <svg
+                  width={chartWidth}
+                  height={chartHeight}
+                  viewBox={`0 0 ${chartWidth} ${chartHeight}`}
+                  className="block overflow-visible"
+                  role="img"
+                  aria-label="Grafik ringkasan penjualan"
+                >
+                  <defs>
+                    <linearGradient id="salesFill" x1="0" y1="0" x2="0" y2="1">
+                      <stop
+                        offset="0%"
+                        stopColor="#C62828"
+                        stopOpacity="0.20"
+                      />
+                      <stop
+                        offset="100%"
+                        stopColor="#C62828"
+                        stopOpacity="0.02"
+                      />
+                    </linearGradient>
+                  </defs>
 
-                <path d={areaPath} fill="url(#salesFill)" />
+                  {[padTop, (padTop + (chartHeight - padBottom)) / 2, chartHeight - padBottom].map(
+                    (yPos) => (
+                      <line
+                        key={yPos}
+                        x1={padX}
+                        y1={yPos}
+                        x2={chartWidth - padX}
+                        y2={yPos}
+                        stroke="#EAD7D5"
+                        strokeWidth="1"
+                      />
+                    ),
+                  )}
 
-                <path
-                  d={linePath}
-                  fill="none"
-                  stroke="#C62828"
-                  strokeWidth="2.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
+                  {areaPath && <path d={areaPath} fill="url(#salesFill)" />}
 
-                {points.map((pt) => (
-                  <circle
-                    key={pt.hari}
-                    cx={pt.x}
-                    cy={pt.y}
-                    r="3.8"
-                    fill="#FFFFFF"
-                    stroke="#C62828"
-                    strokeWidth="2.2"
-                  />
-                ))}
-              </svg>
+                  {linePath && (
+                    <path
+                      d={linePath}
+                      fill="none"
+                      stroke="#C62828"
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  )}
 
-              <div className="flex items-center justify-between px-1.5 mt-1 text-[11px] text-zinc-500 font-medium">
-                {grafik.map((item) => (
-                  <span key={item.tanggal}>{item.hari}</span>
-                ))}
+                  {points.map((pt, idx) => {
+                    const isSelected = selectedPointIdx === idx
+                    const topLabel =
+                      pt.val > 0
+                        ? period === 'hari_ini'
+                          ? `${pt.transaksi}`
+                          : `${Math.round(pt.omzet / 1000)}rb`
+                        : ''
+
+                    return (
+                      <g
+                        key={pt.label}
+                        className="cursor-pointer"
+                        onClick={() =>
+                          setSelectedPointIdx((prev) =>
+                            prev === idx ? null : idx,
+                          )
+                        }
+                      >
+                        {topLabel && (
+                          <text
+                            x={pt.x}
+                            y={pt.y - 8}
+                            textAnchor="middle"
+                            fontSize="9.5"
+                            fontWeight="700"
+                            fill="#9A171B"
+                          >
+                            {topLabel}
+                          </text>
+                        )}
+                        <circle
+                          cx={pt.x}
+                          cy={pt.y}
+                          r={isSelected ? '5.2' : '3.8'}
+                          fill={isSelected ? '#C62828' : '#FFFFFF'}
+                          stroke="#C62828"
+                          strokeWidth="2.2"
+                        />
+                        <text
+                          x={pt.x}
+                          y={chartHeight - 6}
+                          textAnchor="middle"
+                          fontSize="10.5"
+                          fontWeight={isSelected ? '700' : '500'}
+                          fill={isSelected ? '#B82025' : '#71717A'}
+                        >
+                          {pt.label}
+                        </text>
+                      </g>
+                    )
+                  })}
+                </svg>
               </div>
             </div>
           </section>

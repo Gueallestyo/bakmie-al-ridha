@@ -9,6 +9,23 @@ import MobileAdminDrawer from '@/components/layout/mobile-admin-drawer'
 
 export type OrderType = 'dine_in' | 'takeaway'
 
+type CategoryFilterKey =
+  | 'Semua'
+  | 'Mie'
+  | 'Kwetiau'
+  | 'Pangsit'
+  | 'Bakso'
+  | 'Minuman'
+
+const CATEGORY_FILTERS: CategoryFilterKey[] = [
+  'Semua',
+  'Mie',
+  'Kwetiau',
+  'Pangsit',
+  'Bakso',
+  'Minuman',
+]
+
 export interface KasirMenuItem {
   id: string
   nama: string
@@ -19,6 +36,17 @@ export interface KasirMenuItem {
   iconKind: 'noodle' | 'drink'
 }
 
+interface QuotaThresholdAlert {
+  id: string
+  menuId: string
+  nama: string
+  sisaKuota: number
+  ambangPeringatan: number
+  fingerprint: string
+}
+
+const QUOTA_NOTIF_PREF_KEY = 'bakmie_kasir_quota_notif_enabled'
+
 function getLocalDateString(): string {
   return new Date().toLocaleDateString('en-CA', {
     timeZone: 'Asia/Jakarta',
@@ -27,6 +55,47 @@ function getLocalDateString(): string {
 
 function formatRupiah(amount: number): string {
   return `Rp${amount.toLocaleString('id-ID')}`
+}
+
+function matchesCategoryFilter(
+  item: KasirMenuItem,
+  filter: CategoryFilterKey,
+): boolean {
+  if (filter === 'Semua') return true
+
+  const kat = item.kategori.trim().toLowerCase()
+  const nama = item.nama.trim().toLowerCase()
+  const target = filter.toLowerCase()
+
+  if (kat === target) return true
+  if (target === 'mie') {
+    return (
+      kat.includes('bakmie') ||
+      nama.startsWith('mie ') ||
+      nama.startsWith('bakmie') ||
+      nama.includes(' bakmie')
+    )
+  }
+  if (target === 'kwetiau') {
+    return kat.includes('kwetiau') || nama.includes('kwetiau')
+  }
+  if (target === 'pangsit') {
+    return kat.includes('pangsit') || nama.includes('pangsit')
+  }
+  if (target === 'bakso') {
+    return kat.includes('bakso') || nama.includes('bakso')
+  }
+  if (target === 'minuman') {
+    return (
+      kat.includes('minuman') ||
+      item.iconKind === 'drink' ||
+      nama.includes('air mineral') ||
+      nama.includes('teh') ||
+      nama.includes('es ')
+    )
+  }
+
+  return false
 }
 
 function getStockBadge(item: KasirMenuItem): {
@@ -156,17 +225,89 @@ export default function InputPesananView({
   const [tableWarning, setTableWarning] = useState<string | null>(null)
   const [orderType, setOrderType] = useState<OrderType>('dine_in')
   const [tableNumber, setTableNumber] = useState<string>('')
-  const [editingOrderContext, setEditingOrderContext] = useState(false)
 
   const [searchQuery, setSearchQuery] = useState('')
-  const [activeFilter, setActiveFilter] = useState<
-    'Semua' | 'Mie' | 'Minuman' | 'Dine-in'
-  >('Semua')
+  const [activeFilter, setActiveFilter] = useState<CategoryFilterKey>('Semua')
 
   const [quantities, setQuantities] = useState<Record<string, number>>({})
 
+  // State notifikasi ambang batas kuota + anti-duplikasi + toggle aktif/nonaktif
+  const [notificationsEnabled, setNotificationsEnabled] = useState<boolean>(true)
+  const [activeAlerts, setActiveAlerts] = useState<QuotaThresholdAlert[]>([])
+  const seenFingerprintsRef = useRef<Set<string>>(new Set())
+
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const savedPref = window.localStorage.getItem(QUOTA_NOTIF_PREF_KEY)
+    if (savedPref === 'false') {
+      setNotificationsEnabled(false)
+    }
+  }, [])
+
+  const handleToggleNotifications = useCallback(() => {
+    setNotificationsEnabled((prev) => {
+      const next = !prev
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(QUOTA_NOTIF_PREF_KEY, String(next))
+      }
+      return next
+    })
+  }, [])
+
+  useEffect(() => {
+    const breaches = menus.filter(
+      (item) =>
+        Number.isFinite(item.sisaKuota) &&
+        Number.isFinite(item.ambangPeringatan) &&
+        item.ambangPeringatan >= 0 &&
+        item.sisaKuota <= item.ambangPeringatan,
+    )
+
+    const currentMenuIds = new Set(menus.map((m) => m.id))
+    const currentBreachIds = new Set(breaches.map((b) => b.id))
+
+    for (const fp of Array.from(seenFingerprintsRef.current)) {
+      const [menuId] = fp.split(':')
+      if (!currentMenuIds.has(menuId) || !currentBreachIds.has(menuId)) {
+        seenFingerprintsRef.current.delete(fp)
+      }
+    }
+
+    setActiveAlerts((prev) => {
+      const retained = prev.filter((alert) => {
+        const match = breaches.find((b) => b.id === alert.menuId)
+        if (!match) return false
+        const expectedFp = `${match.id}:${match.sisaKuota}:${match.ambangPeringatan}`
+        return alert.fingerprint === expectedFp
+      })
+
+      const retainedByMenu = new Map(retained.map((a) => [a.menuId, a]))
+
+      for (const item of breaches) {
+        const fingerprint = `${item.id}:${item.sisaKuota}:${item.ambangPeringatan}`
+        if (!seenFingerprintsRef.current.has(fingerprint)) {
+          seenFingerprintsRef.current.add(fingerprint)
+          retainedByMenu.set(item.id, {
+            id: `${item.id}-${item.sisaKuota}`,
+            menuId: item.id,
+            nama: item.nama,
+            sisaKuota: item.sisaKuota,
+            ambangPeringatan: item.ambangPeringatan,
+            fingerprint,
+          })
+        }
+      }
+
+      return Array.from(retainedByMenu.values())
+    })
+  }, [menus])
+
+  const handleDismissSingleAlert = useCallback((alertId: string) => {
+    setActiveAlerts((prev) => prev.filter((a) => a.id !== alertId))
+  }, [])
 
   const fetchMenusAndQuota = useCallback(async (showSpinner: boolean) => {
     if (showSpinner) {
@@ -184,30 +325,32 @@ export default function InputPesananView({
       const kuotaJson = await kuotaRes.json()
       const kuotaList = kuotaJson.kuota ?? []
 
-      const mapped: KasirMenuItem[] = menuRows.map((row: any) => {
-        const kuotaHariIni = kuotaList.find(
-          (k: any) => k.id_menu === row.id_menu && k.tanggal === today,
-        )
-        const sisaKuota = kuotaHariIni
-          ? Number(kuotaHariIni.sisa_porsi)
-          : Number(row.kuota_default)
-        const ambang = kuotaHariIni
-          ? Number(kuotaHariIni.ambang_peringatan)
-          : Number(row.ambang_default)
+      const mapped: KasirMenuItem[] = menuRows
+        .filter((row: any) => row.status_aktif === true)
+        .map((row: any) => {
+          const kuotaHariIni = kuotaList.find(
+            (k: any) => k.id_menu === row.id_menu && k.tanggal === today,
+          )
+          const sisaKuota = kuotaHariIni
+            ? Number(kuotaHariIni.sisa_porsi)
+            : Number(row.kuota_default)
+          const ambang = kuotaHariIni
+            ? Number(kuotaHariIni.ambang_peringatan)
+            : Number(row.ambang_default)
+          const namaKategori = String(row.kategori?.nama_kategori ?? 'Lainnya')
 
-        return {
-          id: row.id_menu,
-          nama: row.nama_menu,
-          harga: Number(row.harga),
-          kategori: row.kategori?.nama_kategori ?? 'Lainnya',
-          sisaKuota,
-          ambangPeringatan: ambang,
-          iconKind:
-            row.kategori?.nama_kategori?.toLowerCase() === 'minuman'
+          return {
+            id: row.id_menu,
+            nama: row.nama_menu,
+            harga: Number(row.harga),
+            kategori: namaKategori,
+            sisaKuota,
+            ambangPeringatan: ambang,
+            iconKind: namaKategori.toLowerCase().includes('minuman')
               ? 'drink'
               : 'noodle',
-        }
-      })
+          }
+        })
 
       setMenus(mapped)
       setQuantities((prev) => {
@@ -262,25 +405,10 @@ export default function InputPesananView({
     }
   }, [fetchMenusAndQuota])
 
-  useEffect(() => {
-    if (editingOrderContext && orderType === 'dine_in' && tableWarning) {
-      tableInputRef.current?.focus()
-    }
-  }, [editingOrderContext, orderType, tableWarning])
-
   const filteredMenus = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     return menus.filter((item) => {
-      if (activeFilter === 'Mie' && item.kategori.toLowerCase() !== 'mie') {
-        return false
-      }
-      if (
-        activeFilter === 'Minuman' &&
-        item.kategori.toLowerCase() !== 'minuman'
-      ) {
-        return false
-      }
-      if (activeFilter === 'Dine-in' && orderType !== 'dine_in') {
+      if (!matchesCategoryFilter(item, activeFilter)) {
         return false
       }
       if (!q) return true
@@ -289,7 +417,7 @@ export default function InputPesananView({
         item.kategori.toLowerCase().includes(q)
       )
     })
-  }, [menus, searchQuery, activeFilter, orderType])
+  }, [menus, searchQuery, activeFilter])
 
   const cartSummary = useMemo(() => {
     let totalPortions = 0
@@ -323,7 +451,6 @@ export default function InputPesananView({
       setTableWarning(
         'Nomor meja wajib diisi untuk pesanan Dine-in sebelum melihat pesanan.',
       )
-      setEditingOrderContext(true)
       setTimeout(() => {
         tableInputRef.current?.focus()
       }, 0)
@@ -403,7 +530,7 @@ export default function InputPesananView({
 
   const orderSubtitle =
     orderType === 'dine_in'
-      ? `Kasir · Dine In · Meja ${tableNumber.trim() || '-'}`
+      ? `Kasir · Dine-in · Meja ${tableNumber.trim() || '-'}`
       : 'Kasir · Takeaway'
 
   if (loading) {
@@ -444,25 +571,40 @@ export default function InputPesananView({
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setDrawerOpen(true)}
-            aria-label="Profil Kasir"
-            className="w-9 h-9 rounded-full bg-[#2C3E4C] flex items-center justify-center overflow-hidden ring-2 ring-red-100"
-          >
-            <svg width="26" height="26" viewBox="0 0 32 32" fill="none">
-              <circle cx="16" cy="11" r="5" fill="#F3C6A5" />
-              <path
-                d="M11 10.5C11 7.8 13.2 6 16 6C18.8 6 21 10.5C20.2 9.2 18.5 8.6 16 8.6C13.5 8.6 11.8 9.2 11 10.5Z"
-                fill="#1F2933"
-              />
-              <path
-                d="M7 27C7 22.4 10.8 19.5 16 19.5C21.2 19.5 25 22.4 25 27"
-                fill="#1E293B"
-              />
-              <path d="M14.5 19.5L16 24L17.5 19.5H14.5Z" fill="#FFFFFF" />
-            </svg>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleToggleNotifications}
+              aria-pressed={notificationsEnabled}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
+                notificationsEnabled
+                  ? 'bg-[#FDF1CE] text-[#A87212] border-[#F3DC97]'
+                  : 'bg-zinc-100 text-zinc-600 border-zinc-200'
+              }`}
+            >
+              {notificationsEnabled ? 'Notif: Aktif' : 'Notif: Mati'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              aria-label="Profil Kasir"
+              className="w-9 h-9 rounded-full bg-[#2C3E4C] flex items-center justify-center overflow-hidden ring-2 ring-red-100"
+            >
+              <svg width="26" height="26" viewBox="0 0 32 32" fill="none">
+                <circle cx="16" cy="11" r="5" fill="#F3C6A5" />
+                <path
+                  d="M11 10.5C11 7.8 13.2 6 16 6C18.8 6 21 10.5C20.2 9.2 18.5 8.6 16 8.6C13.5 8.6 11.8 9.2 11 10.5Z"
+                  fill="#1F2933"
+                />
+                <path
+                  d="M7 27C7 22.4 10.8 19.5 16 19.5C21.2 19.5 25 22.4 25 27"
+                  fill="#1E293B"
+                />
+                <path d="M14.5 19.5L16 24L17.5 19.5H14.5Z" fill="#FFFFFF" />
+              </svg>
+            </button>
+          </div>
         </header>
 
         {error && (
@@ -471,80 +613,114 @@ export default function InputPesananView({
           </div>
         )}
 
-        <section className="bg-gradient-to-r from-[#D32F2F] via-[#B71C1C] to-[#8E1418] px-5 pt-5 pb-7 rounded-b-[28px] text-white shadow-sm">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <h1 className="text-[24px] font-bold leading-tight tracking-tight">
-                Pesanan Baru
-              </h1>
-              <p className="text-[12.5px] text-red-100/90 mt-0.5 font-normal">
-                {orderSubtitle}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setEditingOrderContext((prev) => !prev)}
-              className="px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 text-[11px] font-semibold text-white transition-colors"
-            >
-              {editingOrderContext ? 'Selesai' : 'Ubah Meja'}
-            </button>
+        <section className="bg-gradient-to-r from-[#D32F2F] via-[#B71C1C] to-[#8E1418] px-5 pt-5 pb-6 rounded-b-[28px] text-white shadow-sm">
+          <div>
+            <h1 className="text-[24px] font-bold leading-tight tracking-tight">
+              Pesanan Baru
+            </h1>
+            <p className="text-[12.5px] text-red-100/90 mt-0.5 font-normal">
+              {orderSubtitle}
+            </p>
           </div>
 
-          {editingOrderContext && (
-            <div className="mt-3 pt-3 border-t border-white/15 flex items-center gap-2 text-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  setOrderType('dine_in')
-                  if (tableNumber.trim()) {
+          {/* Pilihan Dine-in, Takeaway, dan No. Meja langsung tampil */}
+          <div className="mt-3.5 pt-3 border-t border-white/15 flex flex-wrap items-center gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                setOrderType('dine_in')
+                if (tableNumber.trim()) {
+                  setTableWarning(null)
+                }
+              }}
+              className={`px-3.5 py-1.5 rounded-full font-semibold transition-colors ${
+                orderType === 'dine_in'
+                  ? 'bg-white text-[#B71C1C] shadow-xs'
+                  : 'bg-white/15 text-white hover:bg-white/25'
+              }`}
+            >
+              Dine-in
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOrderType('takeaway')
+                setTableNumber('')
+                setTableWarning(null)
+              }}
+              className={`px-3.5 py-1.5 rounded-full font-semibold transition-colors ${
+                orderType === 'takeaway'
+                  ? 'bg-white text-[#B71C1C] shadow-xs'
+                  : 'bg-white/15 text-white hover:bg-white/25'
+              }`}
+            >
+              Takeaway
+            </button>
+            {orderType === 'dine_in' && (
+              <input
+                ref={tableInputRef}
+                type="text"
+                value={tableNumber}
+                onChange={(e) => {
+                  setTableNumber(e.target.value)
+                  if (e.target.value.trim()) {
                     setTableWarning(null)
                   }
                 }}
-                className={`px-3 py-1.5 rounded-full font-semibold transition-colors ${
-                  orderType === 'dine_in'
-                    ? 'bg-white text-[#B71C1C]'
-                    : 'bg-white/15 text-white'
-                }`}
-              >
-                Dine-in
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setOrderType('takeaway')
-                  setTableNumber('')
-                  setTableWarning(null)
-                }}
-                className={`px-3 py-1.5 rounded-full font-semibold transition-colors ${
-                  orderType === 'takeaway'
-                    ? 'bg-white text-[#B71C1C]'
-                    : 'bg-white/15 text-white'
-                }`}
-              >
-                Takeaway
-              </button>
-              {orderType === 'dine_in' && (
-                <input
-                  ref={tableInputRef}
-                  type="text"
-                  value={tableNumber}
-                  onChange={(e) => {
-                    setTableNumber(e.target.value)
-                    if (e.target.value.trim()) {
-                      setTableWarning(null)
-                    }
-                  }}
-                  placeholder="No. Meja"
-                  aria-label="Nomor Meja"
-                  style={{ color: '#000000', WebkitTextFillColor: '#000000' }}
-                  className="w-20 h-8 px-2.5 rounded-full bg-white text-black placeholder:text-[#7A6A68] text-xs font-semibold focus:outline-none"
-                />
-              )}
-            </div>
-          )}
+                placeholder="No. Meja"
+                aria-label="Nomor Meja"
+                style={{ color: '#000000', WebkitTextFillColor: '#000000' }}
+                className="w-24 h-8 px-3 rounded-full bg-white text-black placeholder:text-[#7A6A68] text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-white/60"
+              />
+            )}
+          </div>
         </section>
 
         <main className="px-4 pt-4 space-y-3.5 flex-1">
+          {notificationsEnabled && activeAlerts.length > 0 && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-2xl bg-[#FFF9E6] border border-[#F3DC97] px-3.5 py-2.5 space-y-1.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11.5px] font-bold text-[#8A5A00]">
+                  Peringatan Ambang Batas Kuota
+                </p>
+                <button
+                  type="button"
+                  onClick={handleToggleNotifications}
+                  className="text-[10.5px] font-semibold text-[#8A5A00] underline hover:opacity-80 shrink-0"
+                >
+                  Nonaktifkan
+                </button>
+              </div>
+
+              <ul className="space-y-1">
+                {activeAlerts.map((alert) => (
+                  <li
+                    key={alert.id}
+                    className="flex items-center justify-between gap-2 text-[11.5px] text-[#6E4700]"
+                  >
+                    <span className="truncate">
+                      <strong className="font-bold">{alert.nama}</strong> · Sisa{' '}
+                      <strong className="font-bold">{alert.sisaKuota}</strong>{' '}
+                      porsi (ambang {alert.ambangPeringatan})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleDismissSingleAlert(alert.id)}
+                      aria-label={`Tutup notifikasi ${alert.nama}`}
+                      className="text-[11px] font-bold px-1.5 py-0.5 rounded text-[#8A5A00] hover:bg-[#F7E5AC] shrink-0"
+                    >
+                      ✕
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {tableWarning && (
             <div
               role="alert"
@@ -554,7 +730,7 @@ export default function InputPesananView({
               <button
                 type="button"
                 onClick={() => {
-                  setEditingOrderContext(true)
+                  setOrderType('dine_in')
                   setTimeout(() => tableInputRef.current?.focus(), 0)
                 }}
                 className="px-2.5 py-1 rounded-full bg-[#C62828] text-white text-[11px] font-bold shrink-0"
@@ -576,18 +752,13 @@ export default function InputPesananView({
           </div>
 
           <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
-            {(['Semua', 'Mie', 'Minuman', 'Dine-in'] as const).map((chip) => {
+            {CATEGORY_FILTERS.map((chip) => {
               const isSelected = activeFilter === chip
               return (
                 <button
                   key={chip}
                   type="button"
-                  onClick={() => {
-                    setActiveFilter(chip)
-                    if (chip === 'Dine-in') {
-                      setOrderType('dine_in')
-                    }
-                  }}
+                  onClick={() => setActiveFilter(chip)}
                   className={`px-4 py-1.5 rounded-full text-[12.5px] transition-colors shrink-0 ${
                     isSelected
                       ? 'bg-[#C62828] text-white font-bold shadow-xs'

@@ -65,8 +65,13 @@ function parseItemsFromQuery(
   try {
     const parsed = JSON.parse(rawItemsParam) as Array<{
       menuId?: string
+      nama?: string
+      hargaSatuan?: number
       qty?: number
       jumlah?: number
+      iconKind?: 'noodle' | 'drink'
+      toppingNama?: string
+      hargaTopping?: number
     }>
     if (!Array.isArray(parsed) || parsed.length === 0) return []
 
@@ -76,21 +81,21 @@ function parseItemsFromQuery(
       if (!entry.menuId || qty <= 0) continue
 
       const catalog = MENU_CATALOG_LOOKUP[entry.menuId]
-      if (catalog) {
-        mapped.push({
-          menuId: entry.menuId,
-          jumlah: qty,
-          ...catalog,
-        })
-      } else {
-        mapped.push({
-          menuId: entry.menuId,
-          nama: `Menu ${entry.menuId}`,
-          hargaSatuan: 15000,
-          jumlah: qty,
-          iconKind: 'noodle',
-        })
-      }
+      // Gunakan data aktual dari payload JSON (dikirim dari halaman input,
+      // berisi id_menu, nama, hargaSatuan, iconKind yang sebenarnya).
+      // Fallback ke katalog statis hanya jika data aktual tidak tersedia.
+      mapped.push({
+        menuId: entry.menuId,
+        nama: entry.nama ?? catalog?.nama ?? `Menu ${entry.menuId}`,
+        hargaSatuan: Number(entry.hargaSatuan ?? catalog?.hargaSatuan ?? 0),
+        jumlah: qty,
+        iconKind:
+          (entry.iconKind as 'noodle' | 'drink' | undefined) ??
+          catalog?.iconKind ??
+          'noodle',
+        toppingNama: entry.toppingNama ?? catalog?.toppingNama,
+        hargaTopping: entry.hargaTopping ?? catalog?.hargaTopping,
+      })
     }
 
     return mapped

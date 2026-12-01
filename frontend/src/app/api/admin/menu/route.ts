@@ -7,6 +7,12 @@ function getJakartaToday(): string {
   })
 }
 
+function normalizeMenuName(value: unknown): string {
+  return String(value ?? '')
+    .trim()
+    .replace(/\s+/g, ' ')
+}
+
 function NextResponseError(message: string, status: number) {
   return Response.json({ error: message }, { status })
 }
@@ -70,6 +76,24 @@ export async function POST(request: Request) {
     if (String(nama_menu).trim().length > 100) {
       return NextResponseError('Nama menu maksimal 100 karakter.', 400)
     }
+
+    const namaMenuNorm = normalizeMenuName(nama_menu)
+
+    const admin = createAdminClient()
+
+    const { data: existingMenu } = await admin
+      .from('menu')
+      .select('id_menu, nama_menu')
+      .ilike('nama_menu', namaMenuNorm)
+      .maybeSingle()
+
+    if (existingMenu) {
+      return NextResponseError(
+        `Menu dengan nama "${namaMenuNorm}" sudah terdaftar.`,
+        409,
+      )
+    }
+
     if (harga === undefined || harga === null || Number(harga) < 0) {
       return NextResponseError(
         'Harga wajib diisi dan tidak boleh negatif.',
@@ -103,7 +127,6 @@ export async function POST(request: Request) {
       )
     }
 
-    const admin = createAdminClient()
     const isActive = status_aktif !== false
     const parsedKuota = Number(kuota_default)
     const parsedAmbang = Number(ambang_default)
@@ -112,7 +135,7 @@ export async function POST(request: Request) {
       .from('menu')
       .insert({
         id_kategori,
-        nama_menu: String(nama_menu).trim(),
+        nama_menu: namaMenuNorm,
         harga: Number(harga),
         kuota_default: parsedKuota,
         ambang_default: parsedAmbang,
@@ -122,6 +145,12 @@ export async function POST(request: Request) {
       .single()
 
     if (error || !createdMenu) {
+      if (error && (error as { code?: string }).code === '23505') {
+        return NextResponseError(
+          `Menu dengan nama "${namaMenuNorm}" sudah terdaftar.`,
+          409,
+        )
+      }
       return NextResponseError('Gagal menyimpan menu.', 500)
     }
 
@@ -181,7 +210,16 @@ export async function PATCH(request: Request) {
 
     const updateData: Record<string, unknown> = {}
     if (id_kategori !== undefined) updateData.id_kategori = id_kategori
-    if (nama_menu !== undefined) updateData.nama_menu = String(nama_menu).trim()
+    if (nama_menu !== undefined) {
+      const namaMenuNorm = normalizeMenuName(nama_menu)
+      if (!namaMenuNorm) {
+        return NextResponseError('Nama menu wajib diisi.', 400)
+      }
+      if (namaMenuNorm.length > 100) {
+        return NextResponseError('Nama menu maksimal 100 karakter.', 400)
+      }
+      updateData.nama_menu = namaMenuNorm
+    }
     if (harga !== undefined) {
       if (Number(harga) < 0) {
         return NextResponseError('Harga tidak boleh negatif.', 400)
@@ -200,7 +238,7 @@ export async function PATCH(request: Request) {
       }
       updateData.ambang_default = Number(ambang_default)
     }
-    if (status_aktif !== undefined) updateData.status_aktif = status_aktif
+    if (status_aktif !== undefined) updateData.status_aktif = Boolean(status_aktif)
 
     if (ambang_default !== undefined || kuota_default !== undefined) {
       const { data: existing } = await admin
@@ -240,6 +278,12 @@ export async function PATCH(request: Request) {
       .eq('id_menu', id_menu)
 
     if (error) {
+      if ((error as { code?: string }).code === '23505') {
+        return NextResponseError(
+          `Menu dengan nama "${String(updateData.nama_menu ?? '')}" sudah terdaftar.`,
+          409,
+        )
+      }
       return NextResponseError('Gagal memperbarui menu.', 500)
     }
 
@@ -266,26 +310,24 @@ export async function DELETE(request: Request) {
 
     const admin = createAdminClient()
 
-    const { data: dipakaiPesanan, error: cekPesananError } = await admin
-      .from('detail_pesanan')
-      .select('id_detail')
+    const { data: existingMenu, error: cekMenuError } = await admin
+      .from('menu')
+      .select('id_menu, nama_menu')
       .eq('id_menu', id_menu)
-      .limit(1)
+      .maybeSingle()
 
-    if (cekPesananError) {
+    if (cekMenuError) {
       return NextResponseError(
-        `Gagal memeriksa riwayat pesanan menu: ${cekPesananError.message}`,
+        `Gagal memeriksa data menu: ${cekMenuError.message}`,
         500,
       )
     }
 
-    if (dipakaiPesanan && dipakaiPesanan.length > 0) {
-      return NextResponseError(
-        'Menu sudah pernah tercatat di pesanan. Nonaktifkan menu saja agar riwayat transaksi tetap aman.',
-        400,
-      )
+    if (!existingMenu) {
+      return NextResponseError('Menu tidak ditemukan.', 404)
     }
 
+    // Hapus data kuota_harian yang mereferensikan id_menu ini terlebih dahulu
     const { error: hapusKuotaError } = await admin
       .from('kuota_harian')
       .delete()
@@ -293,19 +335,38 @@ export async function DELETE(request: Request) {
 
     if (hapusKuotaError) {
       return NextResponseError(
-        `Gagal menghapus kuota harian menu: ${hapusKuotaError.message}`,
+        `Gagal menghapus kuota terkait menu: ${hapusKuotaError.message}`,
         500,
       )
     }
 
-    const { error } = await admin.from('menu').delete().eq('id_menu', id_menu)
+    const { error: deleteError } = await admin
+      .from('menu')
+      .delete()
+      .eq('id_menu', id_menu)
 
-    if (error) {
-      return NextResponseError(error.message, 500)
+    if (deleteError) {
+      const pgCode = (deleteError as { code?: string }).code
+      if (pgCode === '23503') {
+        return NextResponseError(
+          `Menu "${existingMenu.nama_menu}" masih direferensikan oleh tabel lain di database (misalnya detail_pesanan). Jalankan migrasi FK ON DELETE SET NULL pada detail_pesanan agar menu dapat dihapus permanen tanpa menghapus riwayat pesanan.`,
+          409,
+        )
+      }
+      return NextResponseError(
+        deleteError.message || 'Gagal menghapus menu dari database.',
+        500,
+      )
     }
 
-    return Response.json({ message: 'Menu berhasil dihapus.' })
+    return Response.json({
+      message: `Menu "${existingMenu.nama_menu}" berhasil dihapus permanen dari database.`,
+      deletedId: id_menu,
+    })
   } catch {
-    return NextResponseError('Terjadi kesalahan saat menghapus menu.', 500)
+    return NextResponseError(
+      'Terjadi kesalahan saat menghapus menu.',
+      500,
+    )
   }
 }

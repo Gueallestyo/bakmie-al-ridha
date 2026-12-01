@@ -5,25 +5,34 @@ export default async function SessionGuard({
   children,
   redirectIfAuthenticated = false,
   redirectToIfNotAuthenticated,
+  allowWhenMustChangePassword = false,
 }: {
   children: React.ReactNode
   redirectIfAuthenticated?: boolean
   redirectToIfNotAuthenticated?: string
+  allowWhenMustChangePassword?: boolean
 }) {
   const session = await getSession()
 
   if (session) {
     const profile = await getProfile(session.user.id)
 
-    if (profile && profile.status_aktif && redirectIfAuthenticated) {
-      if (profile.role === 'Admin') {
-        redirect('/admin')
+    if (profile && profile.status_aktif) {
+      if (profile.wajib_ganti_password === true) {
+        if (!allowWhenMustChangePassword) {
+          redirect('/auth/ganti-password')
+        }
+        return <>{children}</>
       }
-      redirect('/kasir')
+
+      if (redirectIfAuthenticated) {
+        if (profile.role === 'Admin') {
+          redirect('/admin')
+        }
+        redirect('/kasir')
+      }
     }
 
-    // Sudah terautentikasi dan aktif, render children (misal halaman yang
-    // boleh diakses kedua status)
     return <>{children}</>
   }
 

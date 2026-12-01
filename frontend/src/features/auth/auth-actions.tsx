@@ -7,7 +7,6 @@ export async function signIn(formData: FormData) {
   const email = String(formData.get('email') ?? '').trim().toLowerCase()
   const password = String(formData.get('password') ?? '')
 
-  // Validasi sederhana di server
   if (email.length > 255) {
     return { error: 'Email terlalu panjang.' }
   }
@@ -35,10 +34,9 @@ export async function signIn(formData: FormData) {
     return { error: 'Gagal masuk. Silakan coba lagi.' }
   }
 
-  // Ambil profil dari public.pengguna
   const { data: profile, error: profileError } = await supabase
     .from('pengguna')
-    .select('role, status_aktif')
+    .select('role, status_aktif, wajib_ganti_password')
     .eq('id_pengguna', data.user.id)
     .single()
 
@@ -58,11 +56,89 @@ export async function signIn(formData: FormData) {
     }
   }
 
-  // Redirect sesuai role
+  if (profile.wajib_ganti_password === true) {
+    redirect('/auth/ganti-password')
+  }
+
   if (profile.role === 'Admin') {
     redirect('/admin')
   }
   redirect('/kasir')
+}
+
+export async function gantiPassword({
+  passwordBaru,
+  konfirmasiPassword,
+}: {
+  passwordBaru: string
+  konfirmasiPassword: string
+}): Promise<{ success: boolean; error: string | null }> {
+  if (!passwordBaru || !konfirmasiPassword) {
+    return { success: false, error: 'Password baru dan konfirmasi wajib diisi.' }
+  }
+  if (passwordBaru !== konfirmasiPassword) {
+    return { success: false, error: 'Konfirmasi password tidak cocok.' }
+  }
+  if (passwordBaru.length < 6) {
+    return { success: false, error: 'Password baru minimal 6 karakter.' }
+  }
+
+  const supabase = await createServerClient()
+
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser()
+
+  if (authError || !user) {
+    return {
+      success: false,
+      error: 'Sesi tidak valid atau sudah berakhir. Silakan login ulang.',
+    }
+  }
+
+  const { error: updateError } = await supabase.auth.updateUser({
+    password: passwordBaru,
+  })
+
+  if (updateError) {
+    const rawMsg = updateError.message?.toLowerCase() ?? ''
+    if (rawMsg.includes('same password') || rawMsg.includes('different from')) {
+      return {
+        success: false,
+        error: 'Password baru harus berbeda dari password sebelumnya.',
+      }
+    }
+    if (rawMsg.includes('weak') || rawMsg.includes('at least')) {
+      return {
+        success: false,
+        error:
+          'Password baru tidak memenuhi ketentuan keamanan. Gunakan minimal 6 karakter.',
+      }
+    }
+    return {
+      success: false,
+      error: updateError.message || 'Gagal memperbarui password. Silakan coba lagi.',
+    }
+  }
+
+  const { error: flagError } = await supabase
+    .from('pengguna')
+    .update({ wajib_ganti_password: false })
+    .eq('id_pengguna', user.id)
+
+  if (flagError) {
+    return {
+      success: false,
+      error:
+        'Password berhasil diubah, tetapi gagal memperbarui status akun. Silakan coba lagi.',
+    }
+  }
+
+  // Akhiri sesi lama agar pengguna masuk kembali menggunakan password baru
+  await supabase.auth.signOut()
+
+  return { success: true, error: null }
 }
 
 export async function signOut() {
@@ -73,15 +149,23 @@ export async function signOut() {
 
 export async function getSession() {
   const supabase = await createServerClient()
-  const { data } = await supabase.auth.getSession()
-  return data.session
+  const {
+    data: { user },
+    error,
+  } = await supabase.auth.getUser()
+
+  if (error || !user) {
+    return null
+  }
+
+  return { user }
 }
 
 export async function getProfile(userId: string) {
   const supabase = await createServerClient()
   const { data } = await supabase
     .from('pengguna')
-    .select('role, status_aktif, nama_lengkap, username')
+    .select('role, status_aktif, nama_lengkap, username, wajib_ganti_password')
     .eq('id_pengguna', userId)
     .single()
   return data

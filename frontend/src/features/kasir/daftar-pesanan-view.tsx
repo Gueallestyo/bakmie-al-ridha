@@ -15,17 +15,69 @@ export interface DaftarOrderItem {
   nomorPesanan: string
   jenisPesanan: OrderType
   nomorMeja?: string | null
+  dibuatPada?: string
   metodePembayaran?: 'Tunai' | 'QRIS'
   totalHarga: number
   status: DaftarOrderStatus
   alasan?: string
   persiapanDimulai?: boolean
+  detailItems?: Array<{
+    id_menu: string
+    nama_menu: string | null
+    jumlah: number
+    harga_satuan: number
+    subtotal: number
+    catatan_khusus: string | null
+    detail_topping?: Array<{
+      nama_topping: string | null
+      harga: number
+    }>
+  }>
+  pembayaran?: {
+    metode_pembayaran: string
+    jumlah_dibayar: number
+    uang_diterima: number | null
+    kembalian: number
+    divalidasi_pada: string
+  } | null
 }
+
+type DeleteHistoryScope =
+  | { kind: 'single'; order: DaftarOrderItem }
+  | { kind: 'bulk'; ids: string[]; label: string }
 
 const REQUEST_TIMEOUT_MS = 15000
 
 function formatRupiah(amount: number): string {
   return `Rp${Math.max(0, Math.round(amount)).toLocaleString('id-ID')}`
+}
+
+function formatDateTime(isoString: string | undefined): string {
+  if (!isoString) return '-'
+  const d = new Date(isoString)
+  if (Number.isNaN(d.getTime())) return '-'
+  return d.toLocaleString('id-ID', {
+    timeZone: 'Asia/Jakarta',
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+function getStatusBadgeClass(status: DaftarOrderStatus): string {
+  switch (status) {
+    case 'Dibayar':
+      return 'bg-[#E3F5E8] text-[#1D7A36]'
+    case 'Refund':
+      return 'bg-[#FEF3C7] text-[#B45309]'
+    case 'Batal':
+      return 'bg-[#EFECEB] text-[#7A7170]'
+    default:
+      return 'bg-[#FBE9E7] text-[#C62828]'
+  }
 }
 
 function getOrderSubtitle(order: DaftarOrderItem): string {
@@ -64,6 +116,32 @@ async function runWithTimeout<T>(
   }
 }
 
+async function requestHapusRiwayatPesanan(params: {
+  id_pesanan?: string
+  ids?: string[]
+}): Promise<void> {
+  const query = params.id_pesanan
+    ? `?id_pesanan=${encodeURIComponent(params.id_pesanan)}`
+    : ''
+
+  const response = await fetch(`/api/kasir/pesanan${query}`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: params.ids ? JSON.stringify({ ids: params.ids }) : undefined,
+  })
+
+  if (!response.ok) {
+    let message = 'Gagal menghapus riwayat pesanan.'
+    try {
+      const data = await response.json()
+      if (data?.error) message = data.error
+    } catch {
+      // abaikan jika body bukan json
+    }
+    throw new Error(message)
+  }
+}
+
 export default function DaftarPesananView({
   highlightedOrderNumber,
   userRole = 'admin',
@@ -87,8 +165,14 @@ export default function DaftarPesananView({
   const [processingOrderNumber, setProcessingOrderNumber] = useState<
     string | null
   >(null)
+  const [deletingHistory, setDeletingHistory] = useState(false)
+  const [confirmDeleteHistory, setConfirmDeleteHistory] =
+    useState<DeleteHistoryScope | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [infoMessage, setInfoMessage] = useState<string | null>(null)
+
+  const [detailOpen, setDetailOpen] = useState(false)
+  const [detailOrder, setDetailOrder] = useState<DaftarOrderItem | null>(null)
 
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
@@ -115,6 +199,7 @@ export default function DaftarPesananView({
         nomorPesanan: p.nomor_pesanan,
         jenisPesanan: p.jenis_pesanan === 'takeaway' ? 'takeaway' : 'dine_in',
         nomorMeja: p.nomor_meja ?? null,
+        dibuatPada: p.dibuat_pada ?? undefined,
         totalHarga: Number(p.total_harga ?? 0),
         status:
           p.status_pesanan === 'dibayar'
@@ -132,6 +217,27 @@ export default function DaftarPesananView({
             : p.pembayaran?.[0]?.metode_pembayaran === 'tunai'
               ? 'Tunai'
               : undefined,
+        detailItems: (p.detail_pesanan ?? []).map((d: any) => ({
+          id_menu: d.id_menu,
+          nama_menu: d.menu?.nama_menu ?? d.nama_menu ?? null,
+          jumlah: Number(d.jumlah ?? 0),
+          harga_satuan: Number(d.harga_satuan ?? 0),
+          subtotal: Number(d.subtotal ?? 0),
+          catatan_khusus: d.catatan_khusus ?? null,
+          detail_topping: (d.detail_topping ?? []).map((t: any) => ({
+            nama_topping: t.topping?.nama_topping ?? t.nama_topping ?? null,
+            harga: Number(t.harga ?? 0),
+          })),
+        })),
+        pembayaran: p.pembayaran?.[0]
+          ? {
+              metode_pembayaran: p.pembayaran[0].metode_pembayaran,
+              jumlah_dibayar: Number(p.pembayaran[0].jumlah_dibayar ?? 0),
+              uang_diterima: p.pembayaran[0].uang_diterima ?? null,
+              kembalian: Number(p.pembayaran[0].kembalian ?? 0),
+              divalidasi_pada: p.pembayaran[0].divalidasi_pada ?? '',
+            }
+          : null,
       }))
       setOrders(mapped)
     } catch (err: any) {
@@ -159,6 +265,19 @@ export default function DaftarPesananView({
     })
   }, [orders, activeFilter])
 
+  // Riwayat selesai/final (Dibayar, Batal, Refund) yang aman dibersihkan jika sudah menumpuk
+  const finishedOrderIds = useMemo(() => {
+    return orders
+      .filter(
+        (order) =>
+          Boolean(order.idPesanan) &&
+          (order.status === 'Dibayar' ||
+            order.status === 'Batal' ||
+            order.status === 'Refund'),
+      )
+      .map((order) => order.idPesanan as string)
+  }, [orders])
+
   function handlePayOrder(order: DaftarOrderItem) {
     const params = new URLSearchParams({
       ...(order.idPesanan ? { id: order.idPesanan } : {}),
@@ -172,6 +291,16 @@ export default function DaftarPesananView({
     router.push(`/kasir/pembayaran?${params.toString()}`)
   }
 
+  function handleViewDetail(order: DaftarOrderItem) {
+    setDetailOrder(order)
+    setDetailOpen(true)
+  }
+
+  function handleCloseDetail() {
+    setDetailOpen(false)
+    setDetailOrder(null)
+  }
+
   function promptReasonInput() {
     setErrorMessage('Alasan pembatalan / refund wajib diisi terlebih dahulu.')
     setInfoMessage(null)
@@ -183,54 +312,54 @@ export default function DaftarPesananView({
   }
 
   const handleCancelOrder = useCallback(
-  async (order: DaftarOrderItem) => {
-    if (processingOrderNumber) return
+    async (order: DaftarOrderItem) => {
+      if (processingOrderNumber) return
 
-    const trimmedReason = reasonText.trim()
-    if (!trimmedReason) {
-      promptReasonInput()
-      return
-    }
+      const trimmedReason = reasonText.trim()
+      if (!trimmedReason) {
+        promptReasonInput()
+        return
+      }
 
-    if (!order.idPesanan) {
-      setErrorMessage(
-        `ID pesanan untuk ${order.nomorPesanan} tidak ditemukan. Muat ulang halaman lalu coba lagi.`,
-      )
-      return
-    }
+      if (!order.idPesanan) {
+        setErrorMessage(
+          `ID pesanan untuk ${order.nomorPesanan} tidak ditemukan. Muat ulang halaman lalu coba lagi.`,
+        )
+        return
+      }
 
-    setErrorMessage(null)
-    setInfoMessage(null)
-    setProcessingOrderNumber(order.nomorPesanan)
+      setErrorMessage(null)
+      setInfoMessage(null)
+      setProcessingOrderNumber(order.nomorPesanan)
 
-    try {
-      await runWithTimeout(
-        batalkanAtauRefundPesanan({
-          id_pesanan: order.idPesanan,
-          aksi: 'batal',
-          alasan: trimmedReason,
-        }),
-      )
+      try {
+        await runWithTimeout(
+          batalkanAtauRefundPesanan({
+            id_pesanan: order.idPesanan,
+            aksi: 'batal',
+            alasan: trimmedReason,
+          }),
+        )
 
-      setOrders((prev) =>
-        prev.map((item) =>
-          item.nomorPesanan === order.nomorPesanan
-            ? { ...item, status: 'Batal', alasan: trimmedReason }
-            : item,
-        ),
-      )
-      setReasonText('')
-      setInfoMessage(
-        `Pesanan ${order.nomorPesanan} dibatalkan (kuota tidak berubah).`,
-      )
-    } catch (err: any) {
-      setErrorMessage(err?.message || 'Gagal membatalkan pesanan.')
-    } finally {
-      setProcessingOrderNumber(null)
-    }
-  },
-  [reasonText, processingOrderNumber],
-)
+        setOrders((prev) =>
+          prev.map((item) =>
+            item.nomorPesanan === order.nomorPesanan
+              ? { ...item, status: 'Batal', alasan: trimmedReason }
+              : item,
+          ),
+        )
+        setReasonText('')
+        setInfoMessage(
+          `Pesanan ${order.nomorPesanan} dibatalkan (kuota tidak berubah).`,
+        )
+      } catch (err: any) {
+        setErrorMessage(err?.message || 'Gagal membatalkan pesanan.')
+      } finally {
+        setProcessingOrderNumber(null)
+      }
+    },
+    [reasonText, processingOrderNumber],
+  )
 
   const handleRefundOrder = useCallback(
     async (order: DaftarOrderItem) => {
@@ -296,6 +425,54 @@ export default function DaftarPesananView({
     },
     [reasonText, persiapanDimulai, processingOrderNumber],
   )
+
+  async function handleConfirmDeleteHistory() {
+    if (!confirmDeleteHistory || deletingHistory) return
+    setDeletingHistory(true)
+    setErrorMessage(null)
+    setInfoMessage(null)
+
+    try {
+      if (confirmDeleteHistory.kind === 'single') {
+        const order = confirmDeleteHistory.order
+        if (!order.idPesanan) {
+          throw new Error(
+            `ID pesanan untuk ${order.nomorPesanan} tidak ditemukan.`,
+          )
+        }
+        await runWithTimeout(
+          requestHapusRiwayatPesanan({ id_pesanan: order.idPesanan }),
+        )
+        if (!isMountedRef.current) return
+        setOrders((prev) =>
+          prev.filter((item) => item.idPesanan !== order.idPesanan),
+        )
+        setInfoMessage(
+          `Riwayat pesanan ${order.nomorPesanan} berhasil dihapus.`,
+        )
+      } else {
+        const ids = confirmDeleteHistory.ids
+        await runWithTimeout(requestHapusRiwayatPesanan({ ids }))
+        if (!isMountedRef.current) return
+        const idSet = new Set(ids)
+        setOrders((prev) =>
+          prev.filter((item) => !item.idPesanan || !idSet.has(item.idPesanan)),
+        )
+        setInfoMessage(
+          `${ids.length} riwayat pesanan selesai berhasil dihapus.`,
+        )
+      }
+      setConfirmDeleteHistory(null)
+    } catch (err: any) {
+      if (!isMountedRef.current) return
+      setConfirmDeleteHistory(null)
+      setErrorMessage(err?.message || 'Gagal menghapus riwayat pesanan.')
+    } finally {
+      if (isMountedRef.current) {
+        setDeletingHistory(false)
+      }
+    }
+  }
 
   async function handleLogout() {
     setSigningOut(true)
@@ -392,26 +569,45 @@ export default function DaftarPesananView({
 
         {/* Konten Utama Daftar Pesanan */}
         <main className="px-4 pt-4 space-y-3.5 flex-1">
-          {/* Filter Pills */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
-            {(['Semua', 'Belum', 'Dibayar', 'Batal', 'Refund'] as const).map(
-              (chip) => {
-                const isSelected = activeFilter === chip
-                return (
-                  <button
-                    key={chip}
-                    type="button"
-                    onClick={() => setActiveFilter(chip)}
-                    className={`px-3.5 py-1.5 rounded-full text-[12px] transition-colors shrink-0 ${
-                      isSelected
-                        ? 'bg-[#C62828] text-white font-bold shadow-xs'
-                        : 'bg-white text-[#6E6564] font-medium border border-[#EAD7D5] hover:border-red-300'
-                    }`}
-                  >
-                    {chip}
-                  </button>
-                )
-              },
+          {/* Filter Pills + Tombol Bersihkan Riwayat Selesai */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+              {(['Semua', 'Belum', 'Dibayar', 'Batal', 'Refund'] as const).map(
+                (chip) => {
+                  const isSelected = activeFilter === chip
+                  return (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => setActiveFilter(chip)}
+                      className={`px-3.5 py-1.5 rounded-full text-[12px] transition-colors shrink-0 ${
+                        isSelected
+                          ? 'bg-[#C62828] text-white font-bold shadow-xs'
+                          : 'bg-white text-[#6E6564] font-medium border border-[#EAD7D5] hover:border-red-300'
+                      }`}
+                    >
+                      {chip}
+                    </button>
+                  )
+                },
+              )}
+            </div>
+
+            {finishedOrderIds.length > 0 && (
+              <button
+                type="button"
+                disabled={deletingHistory}
+                onClick={() =>
+                  setConfirmDeleteHistory({
+                    kind: 'bulk',
+                    ids: finishedOrderIds,
+                    label: `${finishedOrderIds.length} riwayat pesanan selesai (Dibayar / Batal / Refund)`,
+                  })
+                }
+                className="px-2.5 py-1.5 rounded-full border border-[#EAD7D5] bg-[#FFFCFC] text-[11px] font-bold text-[#C62828] hover:bg-red-50 disabled:opacity-50 shrink-0 transition-colors"
+              >
+                Hapus Riwayat ({finishedOrderIds.length})
+              </button>
             )}
           </div>
 
@@ -434,18 +630,14 @@ export default function DaftarPesananView({
                         ? 'bg-[#D97706]'
                         : 'bg-[#A89F9E]'
 
-                const badgeClass =
-                  order.status === 'Belum Dibayar'
-                    ? 'bg-[#FBE9E7] text-[#C62828]'
-                    : order.status === 'Dibayar'
-                      ? 'bg-[#E3F5E8] text-[#1D7A36]'
-                      : order.status === 'Refund'
-                        ? 'bg-[#FEF3C7] text-[#B45309]'
-                        : 'bg-[#EFECEB] text-[#7A7170]'
+                const badgeClass = getStatusBadgeClass(order.status)
 
                 const isHighlighted =
                   highlightedOrderNumber &&
                   order.nomorPesanan === highlightedOrderNumber
+
+                const canDeleteSingleHistory =
+                  Boolean(order.idPesanan) && order.status !== 'Belum Dibayar'
 
                 return (
                   <div
@@ -470,11 +662,42 @@ export default function DaftarPesananView({
                         </p>
                       </div>
 
-                      <span
-                        className={`px-3 py-1 rounded-full text-[11px] font-bold shrink-0 ${badgeClass}`}
-                      >
-                        {order.status}
-                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span
+                          className={`px-3 py-1 rounded-full text-[11px] font-bold ${badgeClass}`}
+                        >
+                          {order.status}
+                        </span>
+                        {canDeleteSingleHistory && (
+                          <button
+                            type="button"
+                            disabled={deletingHistory}
+                            onClick={() =>
+                              setConfirmDeleteHistory({
+                                kind: 'single',
+                                order,
+                              })
+                            }
+                            aria-label={`Hapus riwayat ${order.nomorPesanan}`}
+                            title="Hapus riwayat pesanan"
+                            className="w-7 h-7 rounded-full bg-[#FBE9E7] text-[#C62828] flex items-center justify-center hover:bg-red-100 disabled:opacity-40 transition-colors"
+                          >
+                            <svg
+                              width="13"
+                              height="13"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2.2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            >
+                              <polyline points="3 6 5 6 21 6" />
+                              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                            </svg>
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <p className="text-[18px] font-extrabold text-[#C62828] mt-2 tracking-tight tabular-nums">
@@ -521,6 +744,17 @@ export default function DaftarPesananView({
                         </button>
                       </div>
                     )}
+
+                    {/* Tombol Lihat Detail */}
+                    <div className="mt-3">
+                      <button
+                        type="button"
+                        onClick={() => handleViewDetail(order)}
+                        className="w-full h-9 rounded-full border border-[#C62828] bg-white text-[#C62828] text-[12px] font-bold hover:bg-red-50 transition-colors"
+                      >
+                        Lihat Detail
+                      </button>
+                    </div>
                   </div>
                 )
               })}
@@ -576,6 +810,235 @@ export default function DaftarPesananView({
             )}
           </div>
         </main>
+
+        {/* Pop-up Konfirmasi Hapus Riwayat Pesanan */}
+        {confirmDeleteHistory && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-history-delete-title"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+          >
+            <div className="w-full max-w-[360px] rounded-2xl bg-white p-5 shadow-xl border border-[#F3E2DF] space-y-4">
+              <div className="space-y-1.5">
+                <h2
+                  id="confirm-history-delete-title"
+                  className="text-[16px] font-bold text-zinc-900"
+                >
+                  Yakin hapus riwayat pesanan?
+                </h2>
+                <p className="text-xs text-zinc-600 leading-relaxed">
+                  {confirmDeleteHistory.kind === 'single'
+                    ? `Riwayat pesanan "${confirmDeleteHistory.order.nomorPesanan}" akan dihapus dari daftar riwayat.`
+                    : `Sebanyak ${confirmDeleteHistory.label} akan dihapus karena sudah menumpuk.`}
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={deletingHistory}
+                  onClick={() => setConfirmDeleteHistory(null)}
+                  className="h-10 px-4 rounded-xl border border-[#EAD7D5] bg-white text-xs font-bold text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 transition-colors"
+                >
+                  Tidak
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingHistory}
+                  onClick={() => void handleConfirmDeleteHistory()}
+                  className="h-10 px-4 rounded-xl bg-gradient-to-r from-[#D32F2F] to-[#8E1418] text-xs font-bold text-white hover:opacity-95 disabled:opacity-60 transition-opacity"
+                >
+                  {deletingHistory ? 'Menghapus...' : 'Hapus'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Modal Detail Pesanan */}
+        {detailOpen && detailOrder && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center"
+            onClick={handleCloseDetail}
+            aria-hidden={!detailOpen}
+          >
+            <div
+              className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+              onClick={(e) => e.stopPropagation()}
+            />
+            <div
+              className="relative w-full max-w-md max-h-[85vh] overflow-y-auto bg-white rounded-3xl shadow-2xl p-5 mx-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-lg font-bold text-zinc-900">
+                  Detail Pesanan
+                </h2>
+                <button
+                  type="button"
+                  onClick={handleCloseDetail}
+                  className="p-2 text-zinc-500 hover:text-zinc-700"
+                  aria-label="Tutup detail"
+                >
+                  <svg
+                    width="20"
+                    height="20"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                  >
+                    <line x1="18" y1="6" x2="6" y2="18" />
+                    <line x1="6" y1="6" x2="18" y2="18" />
+                  </svg>
+                </button>
+              </div>
+
+              <div className="space-y-4">
+                {/* Header Info */}
+                <div className="border-b border-[#F2E2DF] pb-3">
+                  <div className="flex items-start justify-between gap-2 mb-1">
+                    <p className="text-xl font-extrabold text-zinc-900">
+                      {detailOrder.nomorPesanan}
+                    </p>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${getStatusBadgeClass(
+                        detailOrder.status,
+                      )}`}
+                    >
+                      {detailOrder.status}
+                    </span>
+                  </div>
+                  <p className="text-[12px] text-[#7A6A68]">
+                    {formatDateTime(detailOrder.dibuatPada)}
+                  </p>
+                  <p className="text-[12px] text-[#7A6A68] mt-0.5">
+                    {detailOrder.jenisPesanan === 'dine_in'
+                      ? `Dine-in · Meja ${detailOrder.nomorMeja || '-'}`
+                      : 'Takeaway'}
+                  </p>
+                </div>
+
+                {/* Detail Items */}
+                <div>
+                  <h3 className="text-[12px] font-semibold text-[#7A6A68] mb-2">
+                    Daftar Menu
+                  </h3>
+                  {(detailOrder.detailItems ?? []).length === 0 ? (
+                    <p className="text-[12px] text-[#7A6A68]">-</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {(detailOrder.detailItems ?? []).map((item, idx) => (
+                        <div
+                          key={`${item.id_menu}-${idx}`}
+                          className="flex items-center justify-between gap-3 p-2 rounded-xl border border-[#F2E2DF] bg-[#FFFCFC]"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="text-[13px] font-bold text-zinc-900 truncate">
+                              {item.nama_menu || '-'}
+                            </p>
+                            <p className="text-[11px] text-[#7A6A68] mt-0.5">
+                              {item.jumlah} porsi · {formatRupiah(item.harga_satuan)}/porsi
+                            </p>
+                            {item.catatan_khusus && (
+                              <p className="text-[10.5px] text-[#C62828] mt-0.5 italic">
+                                Catatan: {item.catatan_khusus}
+                              </p>
+                            )}
+                            {(item.detail_topping ?? []).length > 0 && (
+                              <p className="text-[10.5px] text-[#1D7A36] mt-0.5">
+                                Topping:{' '}
+                                {(item.detail_topping ?? [])
+                                  .map((t) => `${t.nama_topping || '-'}`)
+                                  .join(', ')}
+                              </p>
+                            )}
+                          </div>
+                          <p className="text-[13px] font-extrabold text-[#C62828] tabular-nums shrink-0">
+                            {formatRupiah(item.subtotal)}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Pembayaran */}
+                <div className="border-t border-[#F2E2DF] pt-3">
+                  <h3 className="text-[12px] font-semibold text-[#7A6A68] mb-2">
+                    Pembayaran
+                  </h3>
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-[12px]">
+                      <span className="text-[#7A6A68]">Metode</span>
+                      <span className="text-zinc-900 font-medium">
+                        {detailOrder.pembayaran
+                          ? detailOrder.pembayaran.metode_pembayaran === 'qris'
+                            ? 'QRIS'
+                            : 'Tunai'
+                          : '-'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-[12px]">
+                      <span className="text-[#7A6A68]">Total dibayar</span>
+                      <span className="text-zinc-900 font-medium tabular-nums">
+                        {detailOrder.pembayaran
+                          ? formatRupiah(detailOrder.pembayaran.jumlah_dibayar)
+                          : '-'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-[12px]">
+                      <span className="text-[#7A6A68]">Total pesanan</span>
+                      <span className="text-zinc-900 font-bold tabular-nums">
+                        {formatRupiah(detailOrder.totalHarga)}
+                      </span>
+                    </div>
+                    {detailOrder.pembayaran?.uang_diterima != null && (
+                      <div className="flex justify-between text-[12px]">
+                        <span className="text-[#7A6A68]">Uang diterima</span>
+                        <span className="text-zinc-900 font-medium tabular-nums">
+                          {formatRupiah(detailOrder.pembayaran.uang_diterima)}
+                        </span>
+                      </div>
+                    )}
+                    {detailOrder.pembayaran?.kembalian != null &&
+                      detailOrder.pembayaran.kembalian > 0 && (
+                        <div className="flex justify-between text-[12px]">
+                          <span className="text-[#7A6A68]">Kembalian</span>
+                          <span className="text-zinc-900 font-medium tabular-nums">
+                            {formatRupiah(detailOrder.pembayaran.kembalian)}
+                          </span>
+                        </div>
+                      )}
+                  </div>
+                </div>
+
+                {detailOrder.alasan && (
+                  <div className="border border-[#FBE9E7] bg-[#FBE9E7]/50 rounded-xl p-3">
+                    <p className="text-[11px] font-semibold text-[#C62828] mb-1">
+                      Alasan
+                    </p>
+                    <p className="text-[12px] text-[#7A6A68]">
+                      {detailOrder.alasan}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-5">
+                <button
+                  type="button"
+                  onClick={handleCloseDetail}
+                  className="w-full h-10 rounded-full bg-[#C62828] text-white text-[12px] font-bold hover:opacity-95 transition-opacity"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Bottom Navigation Kasir (Pesanan & Daftar Aktif) */}
         <nav

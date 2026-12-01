@@ -102,3 +102,78 @@ export async function updateUserRole(
 
   return { success: true, error: null }
 }
+
+/** Reset password pengguna lain (hanya Admin). Membuat password sementara acak. */
+export async function resetUserPassword(
+  id_pengguna: string,
+): Promise<{ success: boolean; error: string | null; passwordSementara?: string }> {
+  const { profile, errorResponse } = await requireAdminApi()
+
+  if (errorResponse) {
+    return { success: false, error: 'Tidak berwenang mereset password.' }
+  }
+
+  // Admin tidak boleh reset password akunnya sendiri melalui fitur ini
+  if (id_pengguna === profile.id_pengguna) {
+    return {
+      success: false,
+      error: 'Anda tidak dapat mereset password akun Anda sendiri.',
+    }
+  }
+
+  const admin = createAdminClient()
+
+  // Cek apakah pengguna target ada dan aktif
+  const { data: target, error: targetError } = await admin
+    .from('pengguna')
+    .select('id_pengguna, nama_lengkap, status_aktif')
+    .eq('id_pengguna', id_pengguna)
+    .single()
+
+  if (targetError || !target) {
+    return { success: false, error: 'Pengguna target tidak ditemukan.' }
+  }
+
+  if (!target.status_aktif) {
+    return {
+      success: false,
+      error: 'Tidak dapat mereset password akun yang nonaktif.',
+    }
+  }
+
+  // Generate password sementara acak (12 karakter, alfanumerik + simbol)
+  const charset =
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*'
+  let passwordSementara = ''
+  for (let i = 0; i < 12; i++) {
+    passwordSementara += charset.charAt(
+      Math.floor(Math.random() * charset.length),
+    )
+  }
+
+  // Set password di Supabase Auth (tersimpan sebagai hash, bukan plaintext)
+  const { error: authError } = await admin.auth.admin.updateUserById(
+    id_pengguna,
+    { password: passwordSementara },
+  )
+
+  if (authError) {
+    return { success: false, error: 'Gagal mereset password di sistem auth.' }
+  }
+
+  // Tandai wajib_ganti_password = TRUE di public.pengguna
+  const { error: flagError } = await admin
+    .from('pengguna')
+    .update({ wajib_ganti_password: true })
+    .eq('id_pengguna', id_pengguna)
+
+  if (flagError) {
+    return { success: false, error: 'Gagal menandai wajib ganti password.' }
+  }
+
+  return {
+    success: true,
+    error: null,
+    passwordSementara,
+  }
+}

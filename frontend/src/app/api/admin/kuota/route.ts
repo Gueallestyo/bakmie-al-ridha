@@ -20,7 +20,7 @@ export async function GET() {
       sisa_porsi,
       ambang_peringatan,
       diatur_oleh,
-      menu:menu(nama_menu, id_kategori)
+      menu:menu(nama_menu, id_kategori, status_aktif, kategori:kategori(nama_kategori))
     `)
     .order('tanggal', { ascending: true })
     .order('menu(nama_menu)', { ascending: true })
@@ -43,7 +43,14 @@ export async function POST(request: Request) {
 
   try {
     const body = await request.json()
-    const { id_menu, tanggal, kuota_awal, ambang_peringatan, diatur_oleh } = body
+    const {
+      id_menu,
+      tanggal,
+      kuota_awal,
+      sisa_porsi,
+      ambang_peringatan,
+      diatur_oleh,
+    } = body
 
     if (!id_menu) {
       return NextResponseError('Menu wajib dipilih.', 400)
@@ -71,21 +78,19 @@ export async function POST(request: Request) {
         400,
       )
     }
-    if (Number(ambang_peringatan) > Number(kuota_awal)) {
-      return NextResponseError(
-        'Ambang peringatan tidak boleh melebihi kuota awal.',
-        400,
-      )
-    }
+
+    const nextSisa =
+      sisa_porsi !== undefined && sisa_porsi !== null
+        ? Math.max(0, Number(sisa_porsi))
+        : Number(kuota_awal)
+    const nextKuotaAwal = Math.max(Number(kuota_awal), nextSisa)
+    const nextAmbang = Math.min(Number(ambang_peringatan), nextKuotaAwal)
 
     const admin = createAdminClient()
-    const nextKuotaAwal = Number(kuota_awal)
-    const nextAmbang = Number(ambang_peringatan)
 
-    // Gunakan limit(1) agar aman walau sudah ada baris pada menu + tanggal ini
     const { data: existingRows, error: existingError } = await admin
       .from('kuota_harian')
-      .select('id_kuota, kuota_awal, sisa_porsi')
+      .select('id_kuota')
       .eq('id_menu', id_menu)
       .eq('tanggal', tanggal)
       .limit(1)
@@ -105,7 +110,7 @@ export async function POST(request: Request) {
       id_menu,
       tanggal,
       kuota_awal: nextKuotaAwal,
-      sisa_porsi: nextKuotaAwal,
+      sisa_porsi: nextSisa,
       ambang_peringatan: nextAmbang,
       diatur_oleh: diatur_oleh || null,
     })
@@ -159,64 +164,55 @@ export async function PATCH(request: Request) {
       return NextResponseError('Data kuota harian tidak ditemukan.', 404)
     }
 
-    const updateData: Record<string, unknown> = {}
-
-    if (kuota_awal !== undefined) {
-      if (Number(kuota_awal) < 0) {
-        return NextResponseError('Kuota awal tidak boleh negatif.', 400)
-      }
-      const nextKuotaAwal = Number(kuota_awal)
-      updateData.kuota_awal = nextKuotaAwal
-
-      // Jika sisa_porsi tidak dikirim eksplisit, sesuaikan selisih penambahan/pengurangan kuota awal
-      if (sisa_porsi === undefined) {
-        const deltaKuota = nextKuotaAwal - Number(existing.kuota_awal)
-        updateData.sisa_porsi = Math.max(
-          0,
-          Number(existing.sisa_porsi) + deltaKuota,
-        )
-      }
+    if (kuota_awal !== undefined && Number(kuota_awal) < 0) {
+      return NextResponseError('Kuota awal tidak boleh negatif.', 400)
+    }
+    if (ambang_peringatan !== undefined && Number(ambang_peringatan) < 0) {
+      return NextResponseError('Ambang peringatan tidak boleh negatif.', 400)
+    }
+    if (sisa_porsi !== undefined && Number(sisa_porsi) < 0) {
+      return NextResponseError('Sisa porsi tidak boleh negatif.', 400)
     }
 
-    if (ambang_peringatan !== undefined) {
-      if (Number(ambang_peringatan) < 0) {
-        return NextResponseError(
-          'Ambang peringatan tidak boleh negatif.',
-          400,
-        )
-      }
-      updateData.ambang_peringatan = Number(ambang_peringatan)
+    const currentKuotaAwal = Number(existing.kuota_awal)
+    const currentSisa = Number(existing.sisa_porsi)
+    const currentAmbang = Number(existing.ambang_peringatan)
+
+    let nextSisa =
+      sisa_porsi !== undefined ? Number(sisa_porsi) : currentSisa
+    let nextKuotaAwal =
+      kuota_awal !== undefined ? Number(kuota_awal) : currentKuotaAwal
+
+    if (kuota_awal !== undefined && sisa_porsi === undefined) {
+      const deltaKuota = nextKuotaAwal - currentKuotaAwal
+      nextSisa = Math.max(0, currentSisa + deltaKuota)
     }
 
-    if (sisa_porsi !== undefined) {
-      if (Number(sisa_porsi) < 0) {
-        return NextResponseError('Sisa porsi tidak boleh negatif.', 400)
-      }
-      updateData.sisa_porsi = Number(sisa_porsi)
+    // Jaga agar sisa_porsi <= kuota_awal sesuai check constraint database
+    if (nextSisa > nextKuotaAwal) {
+      nextKuotaAwal = nextSisa
     }
 
-    if (diatur_oleh !== undefined) {
-      updateData.diatur_oleh = diatur_oleh
-    }
+    const nextAmbang =
+      ambang_peringatan !== undefined
+        ? Number(ambang_peringatan)
+        : currentAmbang
 
-    const finalKuotaAwal =
-      updateData.kuota_awal !== undefined
-        ? Number(updateData.kuota_awal)
-        : Number(existing.kuota_awal)
-    const finalAmbang =
-      updateData.ambang_peringatan !== undefined
-        ? Number(updateData.ambang_peringatan)
-        : Number(existing.ambang_peringatan)
-
-    if (finalAmbang > finalKuotaAwal) {
+    if (nextAmbang > nextKuotaAwal) {
       return NextResponseError(
         'Ambang peringatan tidak boleh melebihi kuota awal.',
         400,
       )
     }
 
-    if (Object.keys(updateData).length === 0) {
-      return NextResponseError('Tidak ada data yang diubah.', 400)
+    const updateData: Record<string, unknown> = {
+      kuota_awal: nextKuotaAwal,
+      sisa_porsi: nextSisa,
+      ambang_peringatan: nextAmbang,
+    }
+
+    if (diatur_oleh !== undefined) {
+      updateData.diatur_oleh = diatur_oleh
     }
 
     const { error } = await admin

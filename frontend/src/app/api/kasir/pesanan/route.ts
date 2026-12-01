@@ -36,6 +36,14 @@ interface PesananRow {
       harga: number
     }>
   }>
+  pembayaran?: Array<{
+    id_pembayaran: string
+    metode_pembayaran: string
+    jumlah_dibayar: number
+    uang_diterima: number | null
+    kembalian: number
+    divalidasi_pada: string
+  }>
 }
 
 function getLocalDateString(dateInput?: string | Date): string {
@@ -80,6 +88,14 @@ export async function GET() {
             topping (nama_topping),
             harga
           )
+        ),
+        pembayaran (
+          id_pembayaran,
+          metode_pembayaran,
+          jumlah_dibayar,
+          uang_diterima,
+          kembalian,
+          divalidasi_pada
         )
       `)
       .order('dibuat_pada', { ascending: false })

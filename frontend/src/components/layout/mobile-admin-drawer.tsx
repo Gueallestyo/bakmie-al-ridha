@@ -267,7 +267,7 @@ export default function MobileAdminDrawer({
                       icon="plus"
                       isActive={activeKey === 'akun-staf'}
                     />
-                    <span>Akun Staf</span>
+                    <span>Kelola Akun</span>
                   </Link>
                 </>
               ) : (
