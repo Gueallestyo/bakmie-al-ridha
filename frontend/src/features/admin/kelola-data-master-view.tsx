@@ -490,7 +490,6 @@ export default function KelolaDataMasterView() {
           kuota_default: kuotaDefault,
           ambang_default: ambangDefault,
           status_aktif: aktifInput,
-          gambar_url: uploadedGambarUrl,
         })
 
         setFormOpen(false)
