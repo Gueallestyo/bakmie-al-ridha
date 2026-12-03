@@ -1,10 +1,9 @@
 import { Suspense, type ComponentProps, type ReactNode } from 'react'
-import { cookies } from 'next/headers'
 import { connection } from 'next/server'
-import { createServerClient } from '@supabase/ssr'
 import RoleGuard from '@/components/auth/role-guard'
 import AuthLoading from '@/components/auth/auth-loading'
-import InputPesananView from '@/features/kasir/input-pesanan-view'
+import RingkasanPesananView from '@/features/kasir/ringkasan-pesanan-view'
+import type { OrderType } from '@/features/kasir/input-pesanan-view'
 
 type BaseRole = ComponentProps<typeof RoleGuard>['role']
 
@@ -19,63 +18,48 @@ function KasirAccessGuard({
   return <RoleGuard role={mappedRole}>{children}</RoleGuard>
 }
 
-async function resolveCurrentUserRole(): Promise<'admin' | 'kasir'> {
-  try {
-    const cookieStore = await cookies()
-    const supabase = createServerClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      {
-        cookies: {
-          getAll() {
-            return cookieStore.getAll()
-          },
-          setAll(cookiesToSet) {
-            try {
-              cookiesToSet.forEach(({ name, value, options }) => {
-                cookieStore.set(name, value, options)
-              })
-            } catch {
-              // Diabaikan di Server Component saat cookie bersifat read-only
-            }
-          },
-        },
-      },
-    )
-
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
-
-    if (!user) return 'kasir'
-
-    const { data: profile } = await supabase
-      .from('pengguna')
-      .select('role')
-      .eq('id_pengguna', user.id)
-      .single()
-
-    return profile?.role?.toLowerCase() === 'admin' ? 'admin' : 'kasir'
-  } catch {
-    return 'kasir'
-  }
+interface RingkasanPageProps {
+  searchParams: Promise<{
+    nomor?: string
+    jenis?: string
+    meja?: string
+    items?: string
+  }>
 }
 
-async function KasirPageContent() {
+async function RingkasanPageContent({ searchParams }: RingkasanPageProps) {
   await connection()
-  const resolvedRole = await resolveCurrentUserRole()
+  const resolvedParams = await searchParams
+
+  const parsedType: OrderType =
+    resolvedParams.jenis === 'takeaway' ? 'takeaway' : 'dine_in'
+  const rawNomor = resolvedParams.nomor?.trim()
+  const formattedOrderNumber = rawNomor
+    ? rawNomor.toLowerCase().startsWith('no.')
+      ? rawNomor
+      : `No. ${rawNomor}`
+    : undefined
+  const tableNumber =
+    parsedType === 'dine_in' && resolvedParams.meja?.trim()
+      ? resolvedParams.meja.trim()
+      : null
 
   return (
     <KasirAccessGuard role="kasir-or-admin">
-      <InputPesananView userRole={resolvedRole} />
+      <RingkasanPesananView
+        orderNumber={formattedOrderNumber}
+        orderType={parsedType}
+        tableNumber={tableNumber}
+        rawItemsParam={resolvedParams.items}
+      />
     </KasirAccessGuard>
   )
 }
 
-export default function KasirPage() {
+export default function RingkasanPage({ searchParams }: RingkasanPageProps) {
   return (
     <Suspense fallback={<AuthLoading />}>
-      <KasirPageContent />
+      <RingkasanPageContent searchParams={searchParams} />
     </Suspense>
   )
 }
