@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { createBrowserClient } from '@supabase/ssr'
 import { canAccessAdmin, canAccessKasir } from '@/lib/auth/role-permissions'
 import AuthLoading from '@/components/auth/auth-loading'
+import AksesDitolakView from '@/features/auth/akses-ditolak-view'
 
 interface RoleGuardProps {
   role: 'admin' | 'kasir'
@@ -15,6 +16,7 @@ export default function RoleGuard({ role, children }: RoleGuardProps) {
   const router = useRouter()
   const [authorized, setAuthorized] = useState(false)
   const [checking, setChecking] = useState(true)
+  const [userRole, setUserRole] = useState<string | null>(null)
 
   useEffect(() => {
     let active = true
@@ -55,10 +57,13 @@ export default function RoleGuard({ role, children }: RoleGuardProps) {
           : canAccessKasir(profile.role)
 
       if (!allowed) {
-        router.replace(canAccessAdmin(profile.role) ? '/admin' : '/kasir')
+        setUserRole(profile.role ?? null)
+        setAuthorized(false)
+        setChecking(false)
         return
       }
 
+      setUserRole(profile.role ?? null)
       setAuthorized(true)
       setChecking(false)
     }
@@ -70,8 +75,33 @@ export default function RoleGuard({ role, children }: RoleGuardProps) {
     }
   }, [role, router])
 
-  if (checking || !authorized) {
+  if (checking) {
     return <AuthLoading />
+  }
+
+  if (!authorized) {
+    const isKasir = userRole?.toLowerCase() === 'kasir'
+    const isAdmin = userRole?.toLowerCase() === 'admin'
+
+    return (
+      <AksesDitolakView
+        title="Akses Ditolak"
+        roleLabel={userRole ?? undefined}
+        description={
+          role === 'admin'
+            ? 'Halaman Dashboard Admin hanya dapat diakses oleh akun dengan role Admin.'
+            : 'Halaman ini tidak dapat diakses dengan role akun Anda saat ini.'
+        }
+        backHref={isKasir ? '/kasir' : isAdmin ? '/admin' : '/auth/login'}
+        backLabel={
+          isKasir
+            ? 'Kembali ke Halaman Kasir'
+            : isAdmin
+              ? 'Kembali ke Dashboard Admin'
+              : 'Ke Halaman Login'
+        }
+      />
+    )
   }
 
   return <>{children}</>

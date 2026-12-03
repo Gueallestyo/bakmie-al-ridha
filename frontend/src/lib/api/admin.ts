@@ -316,3 +316,33 @@ export async function getDashboard(
 ): Promise<DashboardData> {
   return fetchApi(`/api/admin/dashboard?periode=${periode}`)
 }
+
+export interface MenuRow {
+  id_menu: string
+  id_kategori: string
+  nama_menu: string
+  harga: number
+  kuota_default: number
+  ambang_default: number
+  status_aktif: boolean
+  gambar_url?: string | null
+  kategori?: { nama_kategori: string }
+}
+
+export async function uploadGambarMenu(file: File): Promise<{
+  publicUrl: string
+  path: string
+}> {
+  const formData = new FormData()
+  formData.append('file', file)
+
+  const res = await fetch('/api/admin/menu/upload', {
+    method: 'POST',
+    body: formData,
+  })
+  const json = await res.json()
+  if (!res.ok) {
+    throw new Error(json.error || 'Gagal mengunggah gambar menu.')
+  }
+  return json
+}

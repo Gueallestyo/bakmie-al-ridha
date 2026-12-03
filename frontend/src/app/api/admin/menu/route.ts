@@ -1,4 +1,5 @@
 import { requireAdminApi } from '@/lib/auth/rbac'
+import { createServerClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 
 function getJakartaToday(): string {
@@ -13,20 +14,74 @@ function normalizeMenuName(value: unknown): string {
     .replace(/\s+/g, ' ')
 }
 
+function normalizeImageUrl(value: unknown): string | null {
+  if (value === undefined || value === null) return null
+  const trimmed = String(value).trim()
+  if (!trimmed) return null
+  return trimmed
+}
+
+function isValidImageUrl(value: string): boolean {
+  if (value.startsWith('/')) return true
+  try {
+    const parsed = new URL(value)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+  } catch {
+    return false
+  }
+}
+
 function NextResponseError(message: string, status: number) {
   return Response.json({ error: message }, { status })
 }
 
-export async function GET() {
-  const { errorResponse } = await requireAdminApi()
+export interface MenuRow {
+  id_menu: string
+  id_kategori: string
+  nama_menu: string
+  harga: number
+  kuota_default: number
+  ambang_default: number
+  status_aktif: boolean
+  gambar_url?: string | null
+  kategori?: { nama_kategori: string }
+}
 
-  if (errorResponse) {
-    return errorResponse
+export async function GET() {
+  const supabase = await createServerClient()
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser()
+
+  if (authError || !user) {
+    return NextResponseError('Sesi tidak valid. Silakan login kembali.', 401)
   }
 
   const admin = createAdminClient()
 
-  const { data: menu, error } = await admin
+  const { data: profile, error: profileError } = await admin
+    .from('pengguna')
+    .select('role, status_aktif')
+    .eq('id_pengguna', user.id)
+    .single()
+
+  if (profileError || !profile) {
+    return NextResponseError('Profil pengguna tidak ditemukan.', 403)
+  }
+
+  if (!profile.status_aktif) {
+    return NextResponseError('Akun tidak aktif.', 403)
+  }
+
+  if (profile.role !== 'Admin' && profile.role !== 'Kasir') {
+    return NextResponseError(
+      'Akses ditolak. Anda tidak memiliki izin untuk melihat menu.',
+      403,
+    )
+  }
+
+  let query = admin
     .from('menu')
     .select(`
       id_menu,
@@ -36,9 +91,16 @@ export async function GET() {
       kuota_default,
       ambang_default,
       status_aktif,
+      gambar_url,
       kategori:kategori(nama_kategori)
     `)
     .order('nama_menu', { ascending: true })
+
+  if (profile.role !== 'Admin') {
+    query = query.eq('status_aktif', true)
+  }
+
+  const { data: menu, error } = await query
 
   if (error) {
     return NextResponseError(error.message, 500)
@@ -65,6 +127,7 @@ export async function POST(request: Request) {
       kuota_default,
       ambang_default,
       status_aktif,
+      gambar_url,
     } = body
 
     if (!id_kategori) {
@@ -75,6 +138,14 @@ export async function POST(request: Request) {
     }
     if (String(nama_menu).trim().length > 100) {
       return NextResponseError('Nama menu maksimal 100 karakter.', 400)
+    }
+
+    const normalizedGambarUrl = normalizeImageUrl(gambar_url)
+    if (normalizedGambarUrl && !isValidImageUrl(normalizedGambarUrl)) {
+      return NextResponseError(
+        'URL / path gambar menu tidak valid. Gunakan URL http(s) atau path diawali /.',
+        400,
+      )
     }
 
     const namaMenuNorm = normalizeMenuName(nama_menu)
@@ -140,6 +211,7 @@ export async function POST(request: Request) {
         kuota_default: parsedKuota,
         ambang_default: parsedAmbang,
         status_aktif: isActive,
+        gambar_url: normalizedGambarUrl,
       })
       .select()
       .single()
@@ -200,6 +272,7 @@ export async function PATCH(request: Request) {
       kuota_default,
       ambang_default,
       status_aktif,
+      gambar_url,
     } = body
 
     if (!id_menu) {
@@ -239,6 +312,16 @@ export async function PATCH(request: Request) {
       updateData.ambang_default = Number(ambang_default)
     }
     if (status_aktif !== undefined) updateData.status_aktif = Boolean(status_aktif)
+    if (gambar_url !== undefined) {
+      const normalizedGambarUrl = normalizeImageUrl(gambar_url)
+      if (normalizedGambarUrl && !isValidImageUrl(normalizedGambarUrl)) {
+        return NextResponseError(
+          'URL / path gambar menu tidak valid. Gunakan URL http(s) atau path diawali /.',
+          400,
+        )
+      }
+      updateData.gambar_url = normalizedGambarUrl
+    }
 
     if (ambang_default !== undefined || kuota_default !== undefined) {
       const { data: existing } = await admin

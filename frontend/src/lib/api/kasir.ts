@@ -78,3 +78,23 @@ export async function batalkanAtauRefundPesanan(payload: {
   }
   return json
 }
+
+export async function hapusRiwayatPesanan(params: {
+  id_pesanan?: string
+  ids?: string[]
+}) {
+  const query = params.id_pesanan
+    ? `?id_pesanan=${encodeURIComponent(params.id_pesanan)}`
+    : ''
+
+  const res = await fetch(`/api/kasir/pesanan${query}`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: params.ids ? JSON.stringify({ ids: params.ids }) : undefined,
+  })
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error(json.error || 'Gagal menghapus riwayat pesanan.')
+  }
+  return json
+}

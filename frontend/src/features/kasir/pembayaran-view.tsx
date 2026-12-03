@@ -7,6 +7,7 @@ import { signOut } from '@/features/auth/auth-actions'
 import { validasiPembayaran } from '@/lib/api/kasir'
 import MobileAdminDrawer from '@/components/layout/mobile-admin-drawer'
 import type { OrderType } from '@/features/kasir/input-pesanan-view'
+import ProfileInfoModal from '@/components/auth/profile-info-modal'
 
 export type PaymentMethod = 'tunai' | 'qris'
 
@@ -62,6 +63,7 @@ export default function PembayaranView({
   const [qrisConfirmed, setQrisConfirmed] = useState(false)
 
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [profileOpen, setProfileOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
 
   useEffect(() => {
@@ -217,21 +219,16 @@ export default function PembayaranView({
 
           <button
             type="button"
-            onClick={() => setDrawerOpen(true)}
+            onClick={() => setProfileOpen(true)}
             aria-label="Profil Kasir"
             className="w-9 h-9 rounded-full bg-[#2C3E4C] flex items-center justify-center overflow-hidden ring-2 ring-red-100"
           >
-            <svg width="26" height="26" viewBox="0 0 32 32" fill="none">
-              <circle cx="16" cy="11" r="5" fill="#F3C6A5" />
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="8.5" r="3.5" fill="#F3C6A5" />
               <path
-                d="M11 10.5C11 7.8 13.2 6 16 6C18.8 6 21 10.5C20.2 9.2 18.5 8.6 16 8.6C13.5 8.6 11.8 9.2 11 10.5Z"
-                fill="#1F2933"
-              />
-              <path
-                d="M7 27C7 22.4 10.8 19.5 16 19.5C21.2 19.5 25 27"
+                d="M5.5 19.5C5.5 16.2 8.4 14 12 14C15.6 14 18.5 16.2 18.5 19.5"
                 fill="#1E293B"
               />
-              <path d="M14.5 19.5L16 24L17.5 19.5H14.5Z" fill="#FFFFFF" />
             </svg>
           </button>
         </header>
@@ -284,9 +281,9 @@ export default function PembayaranView({
               </span>
               <span
                 className={`px-3 py-1 rounded-full text-[11px] font-bold shadow-xs ${
-                  paymentStatus === 'Dibayar'
-                    ? 'bg-[#E3F5E8] text-[#1D7A36]'
-                    : 'bg-[#FFF3CC] text-[#8A5A00]'
+                  paymentStatus === "Dibayar"
+                    ? "bg-[#E3F5E8] text-[#1D7A36]"
+                    : "bg-[#FFF3CC] text-[#8A5A00]"
                 }`}
               >
                 {paymentStatus}
@@ -312,29 +309,29 @@ export default function PembayaranView({
               <button
                 type="button"
                 onClick={() => {
-                  setPaymentMethod('tunai')
-                  setErrorMessage(null)
+                  setPaymentMethod("tunai");
+                  setErrorMessage(null);
                 }}
                 className={`rounded-2xl py-4 px-3 flex flex-col items-center justify-center gap-2 transition-all ${
-                  paymentMethod === 'tunai'
-                    ? 'border-[1.8px] border-[#C62828] bg-[#FFF8F7] shadow-xs'
-                    : 'border border-[#EFE3E1] bg-white hover:border-red-200'
+                  paymentMethod === "tunai"
+                    ? "border-[1.8px] border-[#C62828] bg-[#FFF8F7] shadow-xs"
+                    : "border border-[#EFE3E1] bg-white hover:border-red-200"
                 }`}
               >
                 <span
                   className={`w-10 h-10 rounded-full flex items-center justify-center text-[13px] font-extrabold ${
-                    paymentMethod === 'tunai'
-                      ? 'bg-[#C62828] text-white'
-                      : 'bg-[#F0ECEB] text-[#7A7170]'
+                    paymentMethod === "tunai"
+                      ? "bg-[#C62828] text-white"
+                      : "bg-[#F0ECEB] text-[#7A7170]"
                   }`}
                 >
                   Rp
                 </span>
                 <span
                   className={`text-[13.5px] font-bold ${
-                    paymentMethod === 'tunai'
-                      ? 'text-[#C62828]'
-                      : 'text-zinc-900'
+                    paymentMethod === "tunai"
+                      ? "text-[#C62828]"
+                      : "text-zinc-900"
                   }`}
                 >
                   Tunai
@@ -344,27 +341,29 @@ export default function PembayaranView({
               <button
                 type="button"
                 onClick={() => {
-                  setPaymentMethod('qris')
-                  setErrorMessage(null)
+                  setPaymentMethod("qris");
+                  setErrorMessage(null);
                 }}
                 className={`rounded-2xl py-4 px-3 flex flex-col items-center justify-center gap-2 transition-all ${
-                  paymentMethod === 'qris'
-                    ? 'border-[1.8px] border-[#C62828] bg-[#FFF8F7] shadow-xs'
-                    : 'border border-[#EFE3E1] bg-white hover:border-red-200'
+                  paymentMethod === "qris"
+                    ? "border-[1.8px] border-[#C62828] bg-[#FFF8F7] shadow-xs"
+                    : "border border-[#EFE3E1] bg-white hover:border-red-200"
                 }`}
               >
                 <span
                   className={`w-10 h-10 rounded-full flex items-center justify-center text-[12px] font-extrabold ${
-                    paymentMethod === 'qris'
-                      ? 'bg-[#C62828] text-white'
-                      : 'bg-[#F0ECEB] text-[#7A7170]'
+                    paymentMethod === "qris"
+                      ? "bg-[#C62828] text-white"
+                      : "bg-[#F0ECEB] text-[#7A7170]"
                   }`}
                 >
                   QR
                 </span>
                 <span
                   className={`text-[13.5px] font-bold ${
-                    paymentMethod === 'qris' ? 'text-[#C62828]' : 'text-zinc-900'
+                    paymentMethod === "qris"
+                      ? "text-[#C62828]"
+                      : "text-zinc-900"
                   }`}
                 >
                   QRIS
@@ -374,7 +373,7 @@ export default function PembayaranView({
           </div>
 
           {/* Detail Pembayaran Tunai atau QRIS */}
-          {paymentMethod === 'tunai' ? (
+          {paymentMethod === "tunai" ? (
             <div className="space-y-3">
               <div>
                 <label
@@ -390,7 +389,7 @@ export default function PembayaranView({
                   value={cashInput}
                   onChange={(e) => handleCashChange(e.target.value)}
                   placeholder="Rp0"
-                  style={{ color: '#000000', WebkitTextFillColor: '#000000' }}
+                  style={{ color: "#000000", WebkitTextFillColor: "#000000" }}
                   className="w-full h-12 px-4 rounded-2xl border border-[#EAD7D5] bg-white text-[14.5px] font-semibold text-black placeholder:text-[#7A6A68] focus:outline-none focus:border-[#C62828] focus:ring-2 focus:ring-red-100 transition-all tabular-nums"
                 />
               </div>
@@ -410,10 +409,10 @@ export default function PembayaranView({
                 Pembayaran QRIS Manual
               </p>
               <p className="text-[12px] text-[#7A6A68] leading-relaxed">
-                Pastikan dana masuk sebesar{' '}
+                Pastikan dana masuk sebesar{" "}
                 <span className="font-bold text-zinc-900">
                   {formatRupiah(totalAmount || 0)}
-                </span>{' '}
+                </span>{" "}
                 telah diterima sebelum menekan Validasi Pembayaran.
               </p>
               <label className="flex items-center gap-2 text-[11.5px] text-[#6E6564] cursor-pointer select-none mt-2">
@@ -447,12 +446,12 @@ export default function PembayaranView({
               onClick={handleValidatePayment}
               disabled={
                 submitting ||
-                (paymentMethod === 'qris' && !qrisConfirmed) ||
-                paymentStatus === 'Dibayar'
+                (paymentMethod === "qris" && !qrisConfirmed) ||
+                paymentStatus === "Dibayar"
               }
               className="w-full h-12 rounded-full bg-gradient-to-r from-[#D32F2F] via-[#B71C1C] to-[#8E1418] text-white text-[14.5px] font-bold shadow-md hover:opacity-95 disabled:opacity-60 transition-opacity flex items-center justify-center"
             >
-              {submitting ? 'Memvalidasi...' : 'Validasi Pembayaran'}
+              {submitting ? "Memvalidasi..." : "Validasi Pembayaran"}
             </button>
 
             <button
@@ -525,7 +524,15 @@ export default function PembayaranView({
           onClose={() => setDrawerOpen(false)}
           onLogout={handleLogout}
         />
+
+        <ProfileInfoModal
+          open={profileOpen}
+          fallbackRole={userRole}
+          signingOut={signingOut}
+          onClose={() => setProfileOpen(false)}
+          onLogout={handleLogout}
+        />
       </div>
     </div>
-  )
+  );
 }

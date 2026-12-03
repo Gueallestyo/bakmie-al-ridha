@@ -1,11 +1,9 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
 import { gantiPassword, signOut } from '@/features/auth/auth-actions'
 
 export default function GantiPasswordForm() {
-  const router = useRouter()
   const [passwordBaru, setPasswordBaru] = useState('')
   const [konfirmasiPassword, setKonfirmasiPassword] = useState('')
   const [loading, setLoading] = useState(false)
@@ -53,15 +51,15 @@ export default function GantiPasswordForm() {
         return
       }
 
-      setInfo(
-        'Password berhasil diganti. Mengarahkan ke halaman login...',
-      )
+      setLeavingToLogin(true)
+      setLoading(false)
+      setInfo('Password berhasil diganti. Mengarahkan ke halaman login...')
 
-      router.replace('/auth/login')
-      router.refresh()
+      window.location.assign('/auth/login')
     } catch {
       setError('Terjadi kesalahan saat mengganti password.')
       setLoading(false)
+      setLeavingToLogin(false)
     }
   }
 
@@ -174,10 +172,10 @@ export default function GantiPasswordForm() {
               disabled={loading || leavingToLogin}
               className="w-full h-12 flex items-center justify-center border border-transparent rounded-full shadow-sm text-sm font-bold text-white bg-gradient-to-r from-[#B91C1C] to-[#DC2626] hover:from-[#8F1D18] hover:to-[#B91C1C] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-600 disabled:opacity-60 disabled:cursor-not-allowed transition-all"
             >
-              {loading ? (
+              {loading || leavingToLogin ? (
                 <div className="flex items-center gap-2">
                   <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  <span>Mengubah…</span>
+                  <span>{leavingToLogin ? 'Mengalihkan…' : 'Mengubah…'}</span>
                 </div>
               ) : (
                 'Simpan Password Baru'

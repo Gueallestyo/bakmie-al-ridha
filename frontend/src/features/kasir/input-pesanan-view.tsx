@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { signOut } from '@/features/auth/auth-actions'
 import { daftarMenu } from '@/lib/api/admin'
 import MobileAdminDrawer from '@/components/layout/mobile-admin-drawer'
+import ProfileInfoModal from '@/components/auth/profile-info-modal'
 
 export type OrderType = 'dine_in' | 'takeaway'
 
@@ -34,6 +35,7 @@ export interface KasirMenuItem {
   sisaKuota: number
   ambangPeringatan: number
   iconKind: 'noodle' | 'drink'
+  gambarUrl?: string | null
 }
 
 interface QuotaThresholdAlert {
@@ -127,10 +129,37 @@ function getStockBadge(item: KasirMenuItem): {
 function MenuArtwork({
   kind,
   disabled,
+  gambarUrl,
+  nama,
 }: {
   kind: KasirMenuItem['iconKind']
   disabled: boolean
+  gambarUrl?: string | null
+  nama: string
 }) {
+  const [imgFailed, setImgFailed] = useState(false)
+
+  useEffect(() => {
+    setImgFailed(false)
+  }, [gambarUrl])
+
+  if (gambarUrl && gambarUrl.trim() !== '' && !imgFailed) {
+    return (
+      <div
+        className={`w-full h-28 rounded-2xl overflow-hidden bg-[#F9F7F6] flex items-center justify-center ${
+          disabled ? 'opacity-55 grayscale' : ''
+        }`}
+      >
+        <img
+          src={gambarUrl}
+          alt={nama}
+          onError={() => setImgFailed(true)}
+          className="w-full h-full object-cover"
+        />
+      </div>
+    )
+  }
+
   if (kind === 'drink') {
     return (
       <div
@@ -230,13 +259,14 @@ export default function InputPesananView({
   const [activeFilter, setActiveFilter] = useState<CategoryFilterKey>('Semua')
 
   const [quantities, setQuantities] = useState<Record<string, number>>({})
+  const [draftQuantities, setDraftQuantities] = useState<Record<string, string>>({})
 
-  // State notifikasi ambang batas kuota + anti-duplikasi + toggle aktif/nonaktif
   const [notificationsEnabled, setNotificationsEnabled] = useState<boolean>(true)
   const [activeAlerts, setActiveAlerts] = useState<QuotaThresholdAlert[]>([])
   const seenFingerprintsRef = useRef<Set<string>>(new Set())
 
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [profileOpen, setProfileOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
 
   useEffect(() => {
@@ -309,68 +339,78 @@ export default function InputPesananView({
     setActiveAlerts((prev) => prev.filter((a) => a.id !== alertId))
   }, [])
 
-  const fetchMenusAndQuota = useCallback(async (showSpinner: boolean) => {
-    if (showSpinner) {
-      setLoading(true)
-    }
-    setError(null)
-    try {
-      const menuRows = await daftarMenu()
-      const today = getLocalDateString()
+  const fetchMenusAndQuota = useCallback(
+    async (showSpinner: boolean) => {
+      if (showSpinner) {
+        setLoading(true)
+      }
+      setError(null)
+      try {
+        const menuRows = await daftarMenu()
+        const today = getLocalDateString()
 
-      const kuotaRes = await fetch('/api/admin/kuota', {
-        cache: 'no-store',
-        headers: { 'Content-Type': 'application/json' },
-      })
-      const kuotaJson = await kuotaRes.json()
-      const kuotaList = kuotaJson.kuota ?? []
-
-      const mapped: KasirMenuItem[] = menuRows
-        .filter((row: any) => row.status_aktif === true)
-        .map((row: any) => {
-          const kuotaHariIni = kuotaList.find(
-            (k: any) => k.id_menu === row.id_menu && k.tanggal === today,
-          )
-          const sisaKuota = kuotaHariIni
-            ? Number(kuotaHariIni.sisa_porsi)
-            : Number(row.kuota_default)
-          const ambang = kuotaHariIni
-            ? Number(kuotaHariIni.ambang_peringatan)
-            : Number(row.ambang_default)
-          const namaKategori = String(row.kategori?.nama_kategori ?? 'Lainnya')
-
-          return {
-            id: row.id_menu,
-            nama: row.nama_menu,
-            harga: Number(row.harga),
-            kategori: namaKategori,
-            sisaKuota,
-            ambangPeringatan: ambang,
-            iconKind: namaKategori.toLowerCase().includes('minuman')
-              ? 'drink'
-              : 'noodle',
-          }
-        })
-
-      setMenus(mapped)
-      setQuantities((prev) => {
-        const next: Record<string, number> = {}
-        for (const m of mapped) {
-          const currentQty = prev[m.id] ?? 0
-          if (currentQty > 0 && m.sisaKuota > 0) {
-            next[m.id] = Math.min(currentQty, m.sisaKuota)
+        let kuotaList: any[] = []
+        if (userRole === 'admin') {
+          const kuotaRes = await fetch('/api/admin/kuota', {
+            cache: 'no-store',
+            headers: { 'Content-Type': 'application/json' },
+          })
+          if (kuotaRes.ok) {
+            const kuotaJson = await kuotaRes.json()
+            kuotaList = kuotaJson.kuota ?? []
           }
         }
-        return next
-      })
-    } catch (err: any) {
-      setError(err.message || 'Gagal memuat daftar menu.')
-    } finally {
-      if (showSpinner) {
-        setLoading(false)
+
+        const mapped: KasirMenuItem[] = menuRows
+          .filter((row: any) => row.status_aktif === true)
+          .map((row: any) => {
+            const kuotaHariIni = kuotaList.find(
+              (k: any) => k.id_menu === row.id_menu && k.tanggal === today,
+            )
+            const sisaKuota = kuotaHariIni
+              ? Number(kuotaHariIni.sisa_porsi)
+              : Number(row.kuota_default)
+            const ambang = kuotaHariIni
+              ? Number(kuotaHariIni.ambang_peringatan)
+              : Number(row.ambang_default)
+            const namaKategori = String(row.kategori?.nama_kategori ?? 'Lainnya')
+
+            return {
+              id: row.id_menu,
+              nama: row.nama_menu,
+              harga: Number(row.harga),
+              kategori: namaKategori,
+              sisaKuota,
+              ambangPeringatan: ambang,
+              iconKind: namaKategori.toLowerCase().includes('minuman')
+                ? 'drink'
+                : 'noodle',
+              gambarUrl: row.gambar_url ?? null,
+            }
+          })
+
+        setMenus(mapped)
+        setQuantities((prev) => {
+          const next: Record<string, number> = {}
+          for (const m of mapped) {
+            const currentQty = prev[m.id] ?? 0
+            if (currentQty > 0 && m.sisaKuota > 0) {
+              next[m.id] = Math.min(currentQty, m.sisaKuota)
+            }
+          }
+          return next
+        })
+        setDraftQuantities({})
+      } catch (err: any) {
+        setError(err.message || 'Gagal memuat daftar menu.')
+      } finally {
+        if (showSpinner) {
+          setLoading(false)
+        }
       }
-    }
-  }, [])
+    },
+    [userRole],
+  )
 
   useEffect(() => {
     setSubmitting(false)
@@ -434,13 +474,48 @@ export default function InputPesananView({
     return { totalPortions, totalAmount }
   }, [menus, quantities])
 
+  function setItemQuantity(item: KasirMenuItem, rawNextQty: number) {
+    if (item.sisaKuota <= 0) {
+      setQuantities((prev) => ({ ...prev, [item.id]: 0 }))
+      setDraftQuantities((prev) => ({ ...prev, [item.id]: '0' }))
+      return
+    }
+    const clamped = Math.max(0, Math.min(item.sisaKuota, rawNextQty))
+    setQuantities((prev) => ({ ...prev, [item.id]: clamped }))
+    setDraftQuantities((prev) => ({ ...prev, [item.id]: String(clamped) }))
+  }
+
   function handleChangeQty(item: KasirMenuItem, delta: number) {
     if (item.sisaKuota <= 0) return
-    setQuantities((prev) => {
-      const current = prev[item.id] ?? 0
-      const next = Math.max(0, Math.min(item.sisaKuota, current + delta))
-      return { ...prev, [item.id]: next }
-    })
+    const current = quantities[item.id] ?? 0
+    setItemQuantity(item, current + delta)
+  }
+
+  function handleDirectQtyInputChange(item: KasirMenuItem, rawValue: string) {
+    if (item.sisaKuota <= 0) return
+
+    if (rawValue === '') {
+      setDraftQuantities((prev) => ({ ...prev, [item.id]: '' }))
+      setQuantities((prev) => ({ ...prev, [item.id]: 0 }))
+      return
+    }
+
+    if (!/^\d+$/.test(rawValue)) return
+
+    const parsed = Number(rawValue)
+    if (!Number.isSafeInteger(parsed)) return
+
+    const clamped = Math.min(item.sisaKuota, Math.max(0, parsed))
+    setDraftQuantities((prev) => ({ ...prev, [item.id]: String(clamped) }))
+    setQuantities((prev) => ({ ...prev, [item.id]: clamped }))
+  }
+
+  function handleDirectQtyBlur(item: KasirMenuItem) {
+    const currentQty = quantities[item.id] ?? 0
+    setDraftQuantities((prev) => ({
+      ...prev,
+      [item.id]: String(currentQty),
+    }))
   }
 
   const handleLanjutRingkasan = useCallback(() => {
@@ -482,6 +557,7 @@ export default function InputPesananView({
       hargaSatuan: item.harga,
       jumlah: qty,
       iconKind: item.iconKind,
+      gambarUrl: item.gambarUrl ?? null,
     }))
 
     try {
@@ -587,21 +663,16 @@ export default function InputPesananView({
 
             <button
               type="button"
-              onClick={() => setDrawerOpen(true)}
+              onClick={() => setProfileOpen(true)}
               aria-label="Profil Kasir"
               className="w-9 h-9 rounded-full bg-[#2C3E4C] flex items-center justify-center overflow-hidden ring-2 ring-red-100"
             >
-              <svg width="26" height="26" viewBox="0 0 32 32" fill="none">
-                <circle cx="16" cy="11" r="5" fill="#F3C6A5" />
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="8.5" r="3.5" fill="#F3C6A5" />
                 <path
-                  d="M11 10.5C11 7.8 13.2 6 16 6C18.8 6 21 10.5C20.2 9.2 18.5 8.6 16 8.6C13.5 8.6 11.8 9.2 11 10.5Z"
-                  fill="#1F2933"
-                />
-                <path
-                  d="M7 27C7 22.4 10.8 19.5 16 19.5C21.2 19.5 25 22.4 25 27"
+                  d="M5.5 19.5C5.5 16.2 8.4 14 12 14C15.6 14 18.5 16.2 18.5 19.5"
                   fill="#1E293B"
                 />
-                <path d="M14.5 19.5L16 24L17.5 19.5H14.5Z" fill="#FFFFFF" />
               </svg>
             </button>
           </div>
@@ -623,7 +694,6 @@ export default function InputPesananView({
             </p>
           </div>
 
-          {/* Pilihan Dine-in, Takeaway, dan No. Meja langsung tampil */}
           <div className="mt-3.5 pt-3 border-t border-white/15 flex flex-wrap items-center gap-2 text-xs">
             <button
               type="button"
@@ -781,6 +851,10 @@ export default function InputPesananView({
                 const badge = getStockBadge(item)
                 const qty = quantities[item.id] ?? 0
                 const isMaxReached = qty >= item.sisaKuota
+                const inputVal =
+                  draftQuantities[item.id] !== undefined
+                    ? draftQuantities[item.id]
+                    : String(qty)
 
                 return (
                   <div
@@ -795,6 +869,8 @@ export default function InputPesananView({
                       <MenuArtwork
                         kind={item.iconKind}
                         disabled={badge.isSoldOut}
+                        gambarUrl={item.gambarUrl}
+                        nama={item.nama}
                       />
 
                       <div className="mt-2.5 px-0.5">
@@ -807,7 +883,9 @@ export default function InputPesananView({
                         </p>
                         <p
                           className={`text-[13.5px] font-bold mt-0.5 ${
-                            badge.isSoldOut ? 'text-[#DE9A9A]' : 'text-[#C62828]'
+                            badge.isSoldOut
+                              ? 'text-[#DE9A9A]'
+                              : 'text-[#C62828]'
                           }`}
                         >
                           {formatRupiah(item.harga)}
@@ -824,27 +902,38 @@ export default function InputPesananView({
                     <div className="mt-3 px-0.5">
                       {badge.isSoldOut ? (
                         <div className="h-8" aria-hidden="true" />
-                      ) : qty > 0 ? (
-                        <div className="flex items-center justify-between gap-2">
+                      ) : qty > 0 || draftQuantities[item.id] === '' ? (
+                        <div className="flex items-center justify-between gap-1.5">
                           <button
                             type="button"
                             onClick={() => handleChangeQty(item, -1)}
                             aria-label={`Kurangi porsi ${item.nama}`}
-                            className="w-8 h-8 rounded-full border border-[#EAD7D5] bg-white text-[#C62828] font-bold text-base flex items-center justify-center hover:bg-red-50 transition-colors"
+                            className="w-8 h-8 rounded-full border border-[#EAD7D5] bg-white text-[#C62828] font-bold text-base flex items-center justify-center hover:bg-red-50 transition-colors shrink-0"
                           >
                             −
                           </button>
 
-                          <span className="text-[14px] font-bold text-zinc-900 tabular-nums">
-                            {qty}
-                          </span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={item.sisaKuota}
+                            step={1}
+                            inputMode="numeric"
+                            aria-label={`Jumlah pesanan ${item.nama}`}
+                            value={inputVal}
+                            onChange={(e) =>
+                              handleDirectQtyInputChange(item, e.target.value)
+                            }
+                            onBlur={() => handleDirectQtyBlur(item)}
+                            className="w-11 h-8 rounded-lg border border-[#EAD7D5] bg-white text-center text-[13px] font-bold text-zinc-900 tabular-nums focus:outline-none focus:border-[#C62828] focus:ring-1 focus:ring-red-100"
+                          />
 
                           <button
                             type="button"
                             disabled={isMaxReached}
                             onClick={() => handleChangeQty(item, 1)}
                             aria-label={`Tambah porsi ${item.nama}`}
-                            className="w-8 h-8 rounded-full bg-[#C62828] text-white font-bold text-base flex items-center justify-center hover:bg-[#A61B1B] disabled:opacity-40 transition-colors"
+                            className="w-8 h-8 rounded-full bg-[#C62828] text-white font-bold text-base flex items-center justify-center hover:bg-[#A61B1B] disabled:opacity-40 transition-colors shrink-0"
                           >
                             +
                           </button>
@@ -946,6 +1035,14 @@ export default function InputPesananView({
           userRole={userRole}
           signingOut={signingOut}
           onClose={() => setDrawerOpen(false)}
+          onLogout={handleLogout}
+        />
+
+        <ProfileInfoModal
+          open={profileOpen}
+          fallbackRole={userRole}
+          signingOut={signingOut}
+          onClose={() => setProfileOpen(false)}
           onLogout={handleLogout}
         />
       </div>

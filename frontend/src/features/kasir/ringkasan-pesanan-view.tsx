@@ -1,12 +1,13 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { signOut } from '@/features/auth/auth-actions'
 import { buatPesanan } from '@/lib/api/kasir'
 import MobileAdminDrawer from '@/components/layout/mobile-admin-drawer'
 import type { OrderType } from '@/features/kasir/input-pesanan-view'
+import ProfileInfoModal from '@/components/auth/profile-info-modal'
 
 export interface RingkasanItemInput {
   menuId: string
@@ -27,6 +28,13 @@ interface RingkasanPesananViewProps {
   userRole?: 'admin' | 'kasir'
   onBackToInput?: () => void
   onSavedOrder?: (savedOrderId: string) => void
+}
+
+interface StoredRingkasanDraft {
+  orderNumber?: string
+  orderType?: OrderType
+  tableNumber?: string | null
+  items?: RingkasanItemInput[]
 }
 
 const MENU_CATALOG_LOOKUP: Record<
@@ -81,9 +89,6 @@ function parseItemsFromQuery(
       if (!entry.menuId || qty <= 0) continue
 
       const catalog = MENU_CATALOG_LOOKUP[entry.menuId]
-      // Gunakan data aktual dari payload JSON (dikirim dari halaman input,
-      // berisi id_menu, nama, hargaSatuan, iconKind yang sebenarnya).
-      // Fallback ke katalog statis hanya jika data aktual tidak tersedia.
       mapped.push({
         menuId: entry.menuId,
         nama: entry.nama ?? catalog?.nama ?? `Menu ${entry.menuId}`,
@@ -151,10 +156,10 @@ function ItemThumbnail({ kind }: { kind: RingkasanItemInput['iconKind'] }) {
           strokeWidth="3"
           strokeLinecap="round"
         />
-        <circle cx="27.5" cy="31" r="4.5" fill="#795548" />
-        <circle cx="40.5" cy="35" r="4.2" fill="#6D4C41" />
+        <circle cx="28" cy="31" r="4.5" fill="#795548" />
+        <circle cx="40" cy="35" r="4.2" fill="#6D4C41" />
         <circle cx="35" cy="26" r="2.4" fill="#2E7D32" />
-        <circle cx="30" cy="39.5" r="2.2" fill="#2E7D32" />
+        <circle cx="30" cy="40" r="2.2" fill="#2E7D32" />
       </svg>
     </div>
   )
@@ -175,23 +180,49 @@ export default function RingkasanPesananView({
   const [savingOrder, setSavingOrder] = useState(false)
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [profileOpen, setProfileOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
+  const [storedDraft, setStoredDraft] = useState<StoredRingkasanDraft | null>(
+    null,
+  )
 
-  const storedDraft = useMemo(() => {
-    if (typeof window === 'undefined') return null
+  const syncDraftFromStorage = useCallback(() => {
+    setSavingOrder(false)
+    if (typeof window === 'undefined') return
     try {
       const raw = window.sessionStorage.getItem('bakmie_ringkasan_pesanan')
-      if (!raw) return null
-      return JSON.parse(raw) as {
-        orderNumber?: string
-        orderType?: OrderType
-        tableNumber?: string | null
-        items?: RingkasanItemInput[]
+      if (!raw) {
+        setStoredDraft(null)
+        return
       }
+      setStoredDraft(JSON.parse(raw) as StoredRingkasanDraft)
     } catch {
-      return null
+      setStoredDraft(null)
     }
   }, [])
+
+  useEffect(() => {
+    syncDraftFromStorage()
+  }, [syncDraftFromStorage])
+
+  useEffect(() => {
+    const handlePageShow = () => {
+      syncDraftFromStorage()
+    }
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        setSavingOrder(false)
+      }
+    }
+
+    window.addEventListener('pageshow', handlePageShow)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+
+    return () => {
+      window.removeEventListener('pageshow', handlePageShow)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
+  }, [syncDraftFromStorage])
 
   const resolvedOrderNumber = orderNumber || storedDraft?.orderNumber || ''
   const resolvedOrderType: OrderType =
@@ -244,6 +275,8 @@ export default function RingkasanPesananView({
   }, [resolvedOrderNumber, resolvedOrderType, resolvedTableNumber])
 
   function handleBack() {
+    setSavingOrder(false)
+    setFeedbackMessage(null)
     if (onBackToInput) {
       onBackToInput()
       return
@@ -321,14 +354,17 @@ export default function RingkasanPesananView({
 
   async function handleLogout() {
     setSigningOut(true)
-    await signOut()
-    router.replace('/auth/login')
+    try {
+      await signOut()
+      router.replace('/auth/login')
+    } finally {
+      setSigningOut(false)
+    }
   }
 
   return (
     <div className="min-h-screen bg-[#F9F7F6] flex justify-center">
       <div className="w-full max-w-[430px] min-h-screen bg-white shadow-sm flex flex-col relative pb-28">
-        {/* Top App Bar */}
         <header className="sticky top-0 z-20 bg-white px-4 h-14 flex items-center justify-between border-b border-zinc-100">
           <div className="flex items-center gap-3">
             <button
@@ -358,26 +394,20 @@ export default function RingkasanPesananView({
 
           <button
             type="button"
-            onClick={() => setDrawerOpen(true)}
+            onClick={() => setProfileOpen(true)}
             aria-label="Profil Kasir"
             className="w-9 h-9 rounded-full bg-[#2C3E4C] flex items-center justify-center overflow-hidden ring-2 ring-red-100"
           >
-            <svg width="26" height="26" viewBox="0 0 32 32" fill="none">
-              <circle cx="16" cy="11" r="5" fill="#F3C6A5" />
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="9" r="3.5" fill="#F3C6A5" />
               <path
-                d="M11 10.5C11 7.8 13.2 6 16 6C18.8 6 21 10.5C20.2 9.2 18.5 8.6 16 8.6C13.5 8.6 11.8 9.2 11 10.5Z"
-                fill="#1F2933"
-              />
-              <path
-                d="M7 27C7 22.4 10.8 19.5 16 19.5C21.2 19.5 25 27"
+                d="M6 20C6 16.5 9 14 12 14C15 14 18 16.5 18 20"
                 fill="#1E293B"
               />
-              <path d="M14.5 19.5L16 24L17.5 19.5H14.5Z" fill="#FFFFFF" />
             </svg>
           </button>
         </header>
 
-        {/* Hero Merah Gradasi dengan Tombol Kembali & Info Pesanan */}
         <section className="bg-gradient-to-r from-[#D32F2F] via-[#B71C1C] to-[#8E1418] px-5 pt-5 pb-6 rounded-b-[28px] text-white shadow-sm">
           <div className="flex items-start gap-3">
             <button
@@ -411,9 +441,7 @@ export default function RingkasanPesananView({
           </div>
         </section>
 
-        {/* Konten Utama Ringkasan Pesanan */}
         <main className="px-4 pt-5 space-y-4 flex-1">
-          {/* Kartu Daftar Item */}
           {computedRows.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-[#EAD7D5] bg-white p-6 text-center text-xs text-zinc-500">
               Belum ada menu yang dipilih. Silakan kembali untuk memilih menu.
@@ -445,7 +473,6 @@ export default function RingkasanPesananView({
             </div>
           )}
 
-          {/* Input Catatan Khusus */}
           <div>
             <label
               htmlFor="catatan-khusus"
@@ -459,12 +486,11 @@ export default function RingkasanPesananView({
               value={catatanKhusus}
               onChange={(e) => setCatatanKhusus(e.target.value)}
               placeholder="Contoh: Tanpa seledri, kuah dipisah"
-              style={{ color: '#000000', WebkitTextFillColor: '#000000' }}
+              style={{ color: "#000000", WebkitTextFillColor: "#000000" }}
               className="w-full h-12 px-4 rounded-2xl border border-[#EAD7D5] bg-white text-[14px] font-semibold text-black placeholder:text-[#7A6A68] focus:outline-none focus:border-[#C62828] focus:ring-2 focus:ring-red-100 transition-all"
             />
           </div>
 
-          {/* Kotak Total Tagihan */}
           <div className="rounded-2xl bg-[#FBECEB] px-4 py-4 flex items-center justify-between gap-3">
             <span className="text-[13.5px] font-medium text-[#6E6564]">
               Total
@@ -474,7 +500,6 @@ export default function RingkasanPesananView({
             </span>
           </div>
 
-          {/* Catatan Status Awal & Kuota */}
           <p className="text-[11.5px] text-[#7A6A68] leading-relaxed">
             Status awal: Belum Dibayar. Kuota belum berkurang sampai pembayaran
             divalidasi.
@@ -486,7 +511,6 @@ export default function RingkasanPesananView({
             </p>
           )}
 
-          {/* Tombol Aksi Simpan Pesanan & Ubah Pesanan */}
           <div className="space-y-2.5 pt-2">
             <button
               type="button"
@@ -494,7 +518,7 @@ export default function RingkasanPesananView({
               disabled={savingOrder || !hasOrderedItems}
               className="w-full h-12 rounded-full bg-gradient-to-r from-[#D32F2F] via-[#B71C1C] to-[#8E1418] text-white text-[14.5px] font-bold shadow-md hover:opacity-95 disabled:opacity-50 transition-opacity flex items-center justify-center"
             >
-              {savingOrder ? 'Menyimpan...' : 'Simpan Pesanan'}
+              {savingOrder ? "Menyimpan..." : "Simpan Pesanan"}
             </button>
 
             <button
@@ -507,7 +531,6 @@ export default function RingkasanPesananView({
           </div>
         </main>
 
-        {/* Bottom Navigation Kasir */}
         <nav
           aria-label="Navigasi Kasir"
           className="fixed bottom-0 w-full max-w-[430px] bg-white border-t border-zinc-100 px-10 py-2 flex items-center justify-around z-20"
@@ -567,7 +590,15 @@ export default function RingkasanPesananView({
           onClose={() => setDrawerOpen(false)}
           onLogout={handleLogout}
         />
+
+        <ProfileInfoModal
+          open={profileOpen}
+          fallbackRole={userRole}
+          signingOut={signingOut}
+          onClose={() => setProfileOpen(false)}
+          onLogout={handleLogout}
+        />
       </div>
     </div>
-  )
+  );
 }

@@ -116,20 +116,27 @@ export default function UserForm({
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4 bg-white p-6 rounded-xl shadow-sm border border-zinc-200">
-      <h3 className="text-lg font-semibold text-zinc-900">
-        {mode === 'create' ? 'Tambah Akun Staf' : 'Ubah Akun Staf'}
-      </h3>
+    <form onSubmit={handleSubmit} className="space-y-4">
+      <div className="flex items-center justify-between border-b border-[#F2E3E0] pb-3">
+        <div>
+          <p className="text-[11px] uppercase tracking-wider text-[#C62828] font-bold">
+            Formulir Akun
+          </p>
+          <h3 className="text-base font-extrabold text-zinc-900">
+            {mode === 'create' ? 'Tambah Akun Staf' : 'Ubah Akun Staf'}
+          </h3>
+        </div>
+      </div>
 
       {serverError && (
-        <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 text-sm">
+        <div className="p-3 rounded-2xl bg-red-50 border border-red-200 text-red-800 text-xs font-medium">
           {serverError}
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">
         <div>
-          <label className="block text-sm font-medium text-zinc-700 mb-1">
+          <label className="block font-bold text-zinc-800 mb-1">
             Nama Lengkap
           </label>
           <input
@@ -137,56 +144,56 @@ export default function UserForm({
             onChange={(e) =>
               setForm({ ...form, nama_lengkap: e.target.value })
             }
-            className="w-full px-3 py-2 border border-zinc-300 rounded-lg focus:ring-2 focus:ring-red-600 focus:border-red-500 outline-none"
+            className="w-full h-10 px-3 border border-[#E5D5D2] rounded-xl bg-[#FFFCFC] text-zinc-900 focus:ring-2 focus:ring-red-200 focus:border-[#C62828] outline-none"
             placeholder="Contoh: Budi Santoso"
           />
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-zinc-700 mb-1">
+          <label className="block font-bold text-zinc-800 mb-1">
             Username
           </label>
           <input
             value={form.username}
             onChange={(e) => setForm({ ...form, username: e.target.value })}
-            className="w-full px-3 py-2 border border-zinc-300 rounded-lg focus:ring-2 focus:ring-red-600 focus:border-red-500 outline-none"
+            className="w-full h-10 px-3 border border-[#E5D5D2] rounded-xl bg-[#FFFCFC] text-zinc-900 focus:ring-2 focus:ring-red-200 focus:border-[#C62828] outline-none"
             placeholder="budi.santoso"
           />
         </div>
 
         <div className="md:col-span-2">
-          <label className="block text-sm font-medium text-zinc-700 mb-1">
+          <label className="block font-bold text-zinc-800 mb-1">
             Email
           </label>
           <input
             value={form.email}
             onChange={(e) => setForm({ ...form, email: e.target.value })}
             type="email"
-            className="w-full px-3 py-2 border border-zinc-300 rounded-lg focus:ring-2 focus:ring-red-600 focus:border-red-500 outline-none"
+            className="w-full h-10 px-3 border border-[#E5D5D2] rounded-xl bg-[#FFFCFC] text-zinc-900 focus:ring-2 focus:ring-red-200 focus:border-[#C62828] outline-none"
             placeholder="budi@bakmiealridha.com"
           />
         </div>
 
         {mode === 'create' && (
           <div>
-            <label className="block text-sm font-medium text-zinc-700 mb-1">
+            <label className="block font-bold text-zinc-800 mb-1">
               Password Awal
             </label>
             <input
               value={form.password}
               onChange={(e) => setForm({ ...form, password: e.target.value })}
               type="password"
-              className="w-full px-3 py-2 border border-zinc-300 rounded-lg focus:ring-2 focus:ring-red-600 focus:border-red-500 outline-none"
+              className="w-full h-10 px-3 border border-[#E5D5D2] rounded-xl bg-[#FFFCFC] text-zinc-900 focus:ring-2 focus:ring-red-200 focus:border-[#C62828] outline-none"
               placeholder="••••••"
             />
-            <p className="text-xs text-zinc-500 mt-1">
+            <p className="text-[11px] text-[#7A6A68] mt-1">
               Minimal 6 karakter
             </p>
           </div>
         )}
 
         <div>
-          <label className="block text-sm font-medium text-zinc-700 mb-1">
+          <label className="block font-bold text-zinc-800 mb-1">
             Role
           </label>
           <select
@@ -197,7 +204,7 @@ export default function UserForm({
                 role: e.target.value as 'Admin' | 'Kasir',
               })
             }
-            className="w-full px-3 py-2 border border-zinc-300 rounded-lg focus:ring-2 focus:ring-red-600 focus:border-red-500 outline-none"
+            className="w-full h-10 px-3 border border-[#E5D5D2] rounded-xl bg-white text-zinc-900 focus:ring-2 focus:ring-red-200 focus:border-[#C62828] outline-none"
           >
             <option value="Kasir">Kasir</option>
             <option value="Admin">Admin</option>
@@ -205,18 +212,18 @@ export default function UserForm({
         </div>
       </div>
 
-      <div className="flex gap-2 pt-4">
+      <div className="flex gap-2 pt-2">
         <button
           type="submit"
           disabled={loading}
-          className="flex-1 py-3 px-4 border border-transparent rounded-lg shadow-sm text-sm font-medium text-white bg-red-600 hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-600 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+          className="flex-1 h-10 px-4 rounded-full shadow-sm text-xs font-bold text-white bg-gradient-to-r from-[#D32F2F] to-[#8E1418] hover:opacity-95 focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed transition-opacity"
         >
           {loading ? 'Menyimpan…' : 'Simpan'}
         </button>
         <button
           type="button"
           onClick={() => onSuccess?.()}
-          className="px-4 py-3 border border-zinc-300 rounded-lg text-zinc-700 hover:bg-zinc-100 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-zinc-300 transition-all"
+          className="h-10 px-4 rounded-full border border-[#EAD7D5] bg-white text-xs font-bold text-zinc-700 hover:bg-zinc-50 transition-colors"
         >
           Batal
         </button>

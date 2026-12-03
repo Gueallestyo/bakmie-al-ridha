@@ -1,342 +1,342 @@
-'use client'
+"use client";
 
-import { useCallback, useEffect, useState } from 'react'
-import Link from 'next/link'
-import { useRouter } from 'next/navigation'
-import { signOut } from '@/features/auth/auth-actions'
-import MobileAdminDrawer from '@/components/layout/mobile-admin-drawer'
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { signOut } from "@/features/auth/auth-actions";
+import MobileAdminDrawer from "@/components/layout/mobile-admin-drawer";
+import ProfileInfoModal from "@/components/auth/profile-info-modal";
 
-type PeriodKey = 'hari_ini' | 'bulan_ini'
+type PeriodKey = "hari_ini" | "bulan_ini";
 
 interface DashboardSummary {
-  omzet: number
-  transaksi: number
-  porsi_terjual: number
-  menu_terlaris: { nama: string; porsi: number }
-  rekap_metode_pembayaran: { tunai: number; qris: number }
+  omzet: number;
+  transaksi: number;
+  porsi_terjual: number;
+  menu_terlaris: { nama: string; porsi: number };
+  rekap_metode_pembayaran: { tunai: number; qris: number };
 }
 
 interface GrafikSeriesItem {
-  label: string
-  sublabel: string
-  omzet: number
-  transaksi: number
+  label: string;
+  sublabel: string;
+  omzet: number;
+  transaksi: number;
 }
 
 interface TransaksiLaporanItem {
-  id_pesanan: string
-  nomor_pesanan: string
-  waktu: string
-  jenis_pesanan: string
-  nomor_meja: string | null
-  metode_pembayaran: string
-  total_harga: number
-  rincian_menu: string
+  id_pesanan: string;
+  nomor_pesanan: string;
+  waktu: string;
+  jenis_pesanan: string;
+  nomor_meja: string | null;
+  metode_pembayaran: string;
+  total_harga: number;
+  rincian_menu: string;
 }
 
 interface DashboardApiResponse {
-  periode: PeriodKey
-  tanggal_cetak: string
-  ringkasan: DashboardSummary
-  grafik_series: GrafikSeriesItem[]
-  transaksi_laporan: TransaksiLaporanItem[]
+  periode: PeriodKey;
+  tanggal_cetak: string;
+  ringkasan: DashboardSummary;
+  grafik_series: GrafikSeriesItem[];
+  transaksi_laporan: TransaksiLaporanItem[];
 }
 
 function formatRupiah(angka: number): string {
-  return `Rp${angka.toLocaleString('id-ID')}`
+  return `Rp${angka.toLocaleString("id-ID")}`;
 }
 
 function sanitizePdfText(text: string): string {
   return text
-    .replace(/[^\x20-\x7E]/g, ' ')
-    .replace(/\\/g, '\\\\')
-    .replace(/\(/g, '\\(')
-    .replace(/\)/g, '\\)')
+    .replace(/[^\x20-\x7E]/g, " ")
+    .replace(/\\/g, "\\\\")
+    .replace(/\(/g, "\\(")
+    .replace(/\)/g, "\\)");
 }
 
 function wrapText(text: string, maxChars: number): string[] {
-  if (text.length <= maxChars) return [text]
-  const words = text.split(' ')
-  const lines: string[] = []
-  let current = ''
+  if (text.length <= maxChars) return [text];
+  const words = text.split(" ");
+  const lines: string[] = [];
+  let current = "";
 
   for (const word of words) {
     if (!current) {
-      current = word.slice(0, maxChars)
+      current = word.slice(0, maxChars);
     } else if (current.length + 1 + word.length <= maxChars) {
-      current += ` ${word}`
+      current += ` ${word}`;
     } else {
-      lines.push(current)
-      current = word.slice(0, maxChars)
+      lines.push(current);
+      current = word.slice(0, maxChars);
     }
   }
-  if (current) lines.push(current)
-  return lines
+  if (current) lines.push(current);
+  return lines;
 }
 
 function buildLaporanPdfBlob(params: {
-  periodeLabel: string
-  tanggalCetak: string
-  summary: DashboardSummary
-  transaksiList: TransaksiLaporanItem[]
+  periodeLabel: string;
+  tanggalCetak: string;
+  summary: DashboardSummary;
+  transaksiList: TransaksiLaporanItem[];
 }): Blob {
-  const { periodeLabel, tanggalCetak, summary, transaksiList } = params
-  const pageWidth = 595
-  const pageHeight = 842
-  const marginLeft = 40
-  const startY = 795
-  const minY = 50
-  const lineHeight = 14
+  const { periodeLabel, tanggalCetak, summary, transaksiList } = params;
+  const pageWidth = 595;
+  const pageHeight = 842;
+  const marginLeft = 40;
+  const startY = 795;
+  const minY = 50;
+  const lineHeight = 14;
 
-  const pagesContent: string[][] = [[]]
-  let currentY = startY
+  const pagesContent: string[][] = [[]];
+  let currentY = startY;
 
   const addLine = (
     text: string,
     options?: {
-      bold?: boolean
-      size?: number
-      x?: number
-      gapAfter?: number
+      bold?: boolean;
+      size?: number;
+      x?: number;
+      gapAfter?: number;
     },
   ) => {
-    const size = options?.size ?? 10
-    const x = options?.x ?? marginLeft
-    const fontKey = options?.bold ? '/F2' : '/F1'
-    const gap = options?.gapAfter ?? lineHeight
+    const size = options?.size ?? 10;
+    const x = options?.x ?? marginLeft;
+    const fontKey = options?.bold ? "/F2" : "/F1";
+    const gap = options?.gapAfter ?? lineHeight;
 
     if (currentY - gap < minY) {
-      pagesContent.push([])
-      currentY = startY
+      pagesContent.push([]);
+      currentY = startY;
     }
 
-    const safe = sanitizePdfText(text)
+    const safe = sanitizePdfText(text);
     pagesContent[pagesContent.length - 1].push(
       `BT ${fontKey} ${size} Tf ${x} ${currentY} Td (${safe}) Tj ET`,
-    )
-    currentY -= gap
-  }
+    );
+    currentY -= gap;
+  };
 
   const addDivider = (gapAfter = 10) => {
     if (currentY - gapAfter < minY) {
-      pagesContent.push([])
-      currentY = startY
+      pagesContent.push([]);
+      currentY = startY;
     }
     pagesContent[pagesContent.length - 1].push(
       `0.85 0.85 0.85 RG 1 w ${marginLeft} ${currentY + 4} m ${pageWidth - marginLeft} ${currentY + 4} l S`,
-    )
-    currentY -= gapAfter
-  }
+    );
+    currentY -= gapAfter;
+  };
 
   // Header Dokumen
-  addLine('BAKMIE AL-RIDHA', { bold: true, size: 16, gapAfter: 18 })
+  addLine("BAKMIE AL-RIDHA", { bold: true, size: 16, gapAfter: 18 });
   addLine(`LAPORAN PENJUALAN & OMZET (${periodeLabel.toUpperCase()})`, {
     bold: true,
     size: 12,
     gapAfter: 15,
-  })
-  addLine(`Dicetak pada: ${tanggalCetak}`, { size: 9, gapAfter: 12 })
-  addDivider(14)
+  });
+  addLine(`Dicetak pada: ${tanggalCetak}`, { size: 9, gapAfter: 12 });
+  addDivider(14);
 
   // Ringkasan Periode
-  addLine('RINGKASAN PENDAPATAN (TRANSAKSI DIBAYAR)', {
+  addLine("RINGKASAN PENDAPATAN (TRANSAKSI DIBAYAR)", {
     bold: true,
     size: 10.5,
     gapAfter: 15,
-  })
+  });
   addLine(`Total Omzet          : ${formatRupiah(summary.omzet)}`, {
     bold: true,
     size: 10,
-  })
+  });
   addLine(`Jumlah Transaksi     : ${summary.transaksi} pesanan dibayar`, {
     size: 10,
-  })
+  });
   addLine(`Total Porsi Terjual  : ${summary.porsi_terjual} porsi`, {
     size: 10,
-  })
+  });
   addLine(
     `Menu Terlaris        : ${summary.menu_terlaris.nama} (${summary.menu_terlaris.porsi} porsi)`,
     { size: 10 },
-  )
+  );
   addLine(
     `Pembayaran Tunai     : ${formatRupiah(summary.rekap_metode_pembayaran.tunai)}`,
     { size: 10 },
-  )
+  );
   addLine(
     `Pembayaran QRIS      : ${formatRupiah(summary.rekap_metode_pembayaran.qris)}`,
     { size: 10, gapAfter: 14 },
-  )
-  addDivider(14)
+  );
+  addDivider(14);
 
   // Rincian Transaksi
-  addLine('RINCIAN TRANSAKSI DIBAYAR', {
+  addLine("RINCIAN TRANSAKSI DIBAYAR", {
     bold: true,
     size: 10.5,
     gapAfter: 15,
-  })
+  });
 
   if (transaksiList.length === 0) {
     addLine(
       `Belum ada transaksi berstatus Dibayar pada periode ${periodeLabel}.`,
       { size: 9.5, gapAfter: 14 },
-    )
+    );
   } else {
     transaksiList.forEach((trx, index) => {
       const lokasi =
-        trx.jenis_pesanan === 'Dine-in' && trx.nomor_meja
+        trx.jenis_pesanan === "Dine-in" && trx.nomor_meja
           ? `Dine-in (Meja ${trx.nomor_meja})`
-          : trx.jenis_pesanan
+          : trx.jenis_pesanan;
       addLine(
         `${index + 1}. No. ${trx.nomor_pesanan} | ${trx.waktu} | ${lokasi} | ${trx.metode_pembayaran} | ${formatRupiah(trx.total_harga)}`,
         { bold: true, size: 9.5, gapAfter: 13 },
-      )
-      const wrappedItems = wrapText(`   Menu: ${trx.rincian_menu}`, 88)
+      );
+      const wrappedItems = wrapText(`   Menu: ${trx.rincian_menu}`, 88);
       wrappedItems.forEach((line, lineIdx) => {
         addLine(line, {
           size: 9,
           gapAfter: lineIdx === wrappedItems.length - 1 ? 14 : 12,
-        })
-      })
-    })
+        });
+      });
+    });
   }
 
   // Susun objek PDF 1.4
-  const objects: string[] = []
+  const objects: string[] = [];
   const addObject = (body: string): number => {
-    objects.push(body)
-    return objects.length
-  }
+    objects.push(body);
+    return objects.length;
+  };
 
-  const catalogObjId = addObject('') // placeholder 1
-  const pagesObjId = addObject('') // placeholder 2
+  const catalogObjId = addObject(""); // placeholder 1
+  const pagesObjId = addObject(""); // placeholder 2
   const fontRegularId = addObject(
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-  )
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  );
   const fontBoldId = addObject(
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>',
-  )
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>",
+  );
 
-  const pageObjIds: number[] = []
+  const pageObjIds: number[] = [];
   for (const pageLines of pagesContent) {
-    const streamData = pageLines.join('\n')
+    const streamData = pageLines.join("\n");
     const contentId = addObject(
       `<< /Length ${streamData.length} >>\nstream\n${streamData}\nendstream`,
-    )
+    );
     const pageId = addObject(
       `<< /Type /Page /Parent ${pagesObjId} 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight}] /Resources << /Font << /F1 ${fontRegularId} 0 R /F2 ${fontBoldId} 0 R >> >> /Contents ${contentId} 0 R >>`,
-    )
-    pageObjIds.push(pageId)
+    );
+    pageObjIds.push(pageId);
   }
 
-  objects[catalogObjId - 1] = `<< /Type /Catalog /Pages ${pagesObjId} 0 R >>`
+  objects[catalogObjId - 1] = `<< /Type /Catalog /Pages ${pagesObjId} 0 R >>`;
   objects[pagesObjId - 1] =
-    `<< /Type /Pages /Kids [${pageObjIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageObjIds.length} >>`
+    `<< /Type /Pages /Kids [${pageObjIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pageObjIds.length} >>`;
 
-  let pdf = '%PDF-1.4\n'
-  const offsets: number[] = [0]
+  let pdf = "%PDF-1.4\n";
+  const offsets: number[] = [0];
 
   for (let i = 0; i < objects.length; i++) {
-    offsets.push(pdf.length)
-    pdf += `${i + 1} 0 obj\n${objects[i]}\nendobj\n`
+    offsets.push(pdf.length);
+    pdf += `${i + 1} 0 obj\n${objects[i]}\nendobj\n`;
   }
 
-  const xrefStart = pdf.length
-  pdf += `xref\n0 ${objects.length + 1}\n`
-  pdf += '0000000000 65535 f \n'
+  const xrefStart = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n`;
+  pdf += "0000000000 65535 f \n";
   for (let i = 1; i <= objects.length; i++) {
-    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`
+    pdf += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
   }
-  pdf += `trailer\n<< /Size ${objects.length + 1} /Root ${catalogObjId} 0 R >>\nstartxref\n${xrefStart}\n%%EOF`
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root ${catalogObjId} 0 R >>\nstartxref\n${xrefStart}\n%%EOF`;
 
-  return new Blob([pdf], { type: 'application/pdf' })
+  return new Blob([pdf], { type: "application/pdf" });
 }
 
 export default function AdminDashboardClient() {
-  const router = useRouter()
-  const [period, setPeriod] = useState<PeriodKey>('hari_ini')
-  const [periodOpen, setPeriodOpen] = useState(false)
-  const [drawerOpen, setDrawerOpen] = useState(false)
-  const [signingOut, setSigningOut] = useState(false)
-  const [printingPdf, setPrintingPdf] = useState(false)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [pdfNotice, setPdfNotice] = useState<string | null>(null)
+  const router = useRouter();
+  const [period, setPeriod] = useState<PeriodKey>("hari_ini");
+  const [periodOpen, setPeriodOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false)
+  const [signingOut, setSigningOut] = useState(false);
+  const [printingPdf, setPrintingPdf] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [pdfNotice, setPdfNotice] = useState<string | null>(null);
 
-  const [summary, setSummary] = useState<DashboardSummary | null>(null)
-  const [grafik, setGrafik] = useState<GrafikSeriesItem[]>([])
+  const [summary, setSummary] = useState<DashboardSummary | null>(null);
+  const [grafik, setGrafik] = useState<GrafikSeriesItem[]>([]);
   const [transaksiLaporan, setTransaksiLaporan] = useState<
     TransaksiLaporanItem[]
-  >([])
-  const [tanggalCetak, setTanggalCetak] = useState<string>('')
-  const [selectedPointIdx, setSelectedPointIdx] = useState<number | null>(null)
+  >([]);
+  const [tanggalCetak, setTanggalCetak] = useState<string>("");
+  const [selectedPointIdx, setSelectedPointIdx] = useState<number | null>(null);
 
   const loadDashboard = useCallback(async () => {
-    setLoading(true)
-    setError(null)
-    setSelectedPointIdx(null)
+    setLoading(true);
+    setError(null);
+    setSelectedPointIdx(null);
     try {
       const res = await fetch(`/api/admin/dashboard?periode=${period}`, {
-        cache: 'no-store',
-      })
+        cache: "no-store",
+      });
       const data = (await res.json()) as DashboardApiResponse & {
-        error?: string
-      }
+        error?: string;
+      };
       if (!res.ok) {
-        throw new Error(data.error || 'Gagal memuat data dashboard.')
+        throw new Error(data.error || "Gagal memuat data dashboard.");
       }
-      setSummary(data.ringkasan)
-      setGrafik(data.grafik_series ?? [])
-      setTransaksiLaporan(data.transaksi_laporan ?? [])
-      setTanggalCetak(data.tanggal_cetak ?? '')
+      setSummary(data.ringkasan);
+      setGrafik(data.grafik_series ?? []);
+      setTransaksiLaporan(data.transaksi_laporan ?? []);
+      setTanggalCetak(data.tanggal_cetak ?? "");
     } catch (err: unknown) {
       setError(
-        err instanceof Error ? err.message : 'Gagal memuat data dashboard.',
-      )
+        err instanceof Error ? err.message : "Gagal memuat data dashboard.",
+      );
     } finally {
-      setLoading(false)
+      setLoading(false);
     }
-  }, [period])
+  }, [period]);
 
   useEffect(() => {
-    void loadDashboard()
-  }, [loadDashboard])
+    void loadDashboard();
+  }, [loadDashboard]);
 
   function handleCetakLaporanPdf() {
-    if (!summary || printingPdf) return
-    setPrintingPdf(true)
-    setPdfNotice(null)
+    if (!summary || printingPdf) return;
+    setPrintingPdf(true);
+    setPdfNotice(null);
 
     try {
-      const periodeText = period === 'hari_ini' ? 'Hari Ini' : 'Bulan Ini'
+      const periodeText = period === "hari_ini" ? "Hari Ini" : "Bulan Ini";
       const blob = buildLaporanPdfBlob({
         periodeLabel: periodeText,
         tanggalCetak:
           tanggalCetak ||
-          new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }),
+          new Date().toLocaleString("id-ID", { timeZone: "Asia/Jakarta" }),
         summary,
         transaksiList: transaksiLaporan,
-      })
+      });
 
-      const url = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      const fileSlug = period === 'hari_ini' ? 'hari-ini' : 'bulan-ini'
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      const fileSlug = period === "hari_ini" ? "hari-ini" : "bulan-ini";
       const todaySlug = new Date()
-        .toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' })
-        .replace(/-/g, '')
-      link.href = url
-      link.download = `Laporan-Bakmie-Al-Ridha-${fileSlug}-${todaySlug}.pdf`
-      document.body.appendChild(link)
-      link.click()
-      document.body.removeChild(link)
-      window.setTimeout(() => URL.revokeObjectURL(url), 1500)
+        .toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" })
+        .replace(/-/g, "");
+      link.href = url;
+      link.download = `Laporan-Bakmie-Al-Ridha-${fileSlug}-${todaySlug}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 
-      setPdfNotice(
-        `Laporan PDF (${periodeText}) berhasil dibuat dan diunduh.`,
-      )
+      setPdfNotice(`Laporan PDF (${periodeText}) berhasil dibuat dan diunduh.`);
     } catch {
-      setError('Gagal membuat file PDF laporan.')
+      setError("Gagal membuat file PDF laporan.");
     } finally {
-      setPrintingPdf(false)
+      setPrintingPdf(false);
     }
   }
 
@@ -345,7 +345,7 @@ export default function AdminDashboardClient() {
       <div className="min-h-screen bg-[#F9F7F6] p-4 flex items-center justify-center">
         <p className="text-zinc-600">Memuat data dashboard…</p>
       </div>
-    )
+    );
   }
 
   if (error) {
@@ -363,66 +363,65 @@ export default function AdminDashboardClient() {
           </button>
         </div>
       </div>
-    )
+    );
   }
 
-  const currentSummary = summary
+  const currentSummary = summary;
 
   // Metrik grafik:
   // - 'hari_ini': jumlah pesanan per jam (semakin ramai semakin tinggi)
   // - 'bulan_ini': omzet harian per tanggal sepanjang bulan berjalan
   const metricValues = grafik.map((item) =>
-    period === 'hari_ini' ? item.transaksi : item.omzet,
-  )
-  const rawMax = metricValues.length > 0 ? Math.max(...metricValues) : 0
-  const maxVal = rawMax > 0 ? rawMax : 1
-  const minVal = 0
+    period === "hari_ini" ? item.transaksi : item.omzet,
+  );
+  const rawMax = metricValues.length > 0 ? Math.max(...metricValues) : 0;
+  const maxVal = rawMax > 0 ? rawMax : 1;
+  const minVal = 0;
 
   // Lebar dinamis agar grafik bisa di-scroll horizontal dengan nyaman di layar mobile
-  const stepWidth = period === 'hari_ini' ? 54 : 44
-  const padX = 24
-  const padTop = 24
-  const padBottom = 26
-  const chartHeight = 152
+  const stepWidth = period === "hari_ini" ? 54 : 44;
+  const padX = 24;
+  const padTop = 24;
+  const padBottom = 26;
+  const chartHeight = 152;
   const chartWidth = Math.max(
     330,
     padX * 2 + Math.max(1, grafik.length - 1) * stepWidth,
-  )
+  );
 
   const points = grafik.map((item, idx) => {
-    const val = period === 'hari_ini' ? item.transaksi : item.omzet
-    const x =
-      padX + (idx * (chartWidth - padX * 2)) / (grafik.length - 1 || 1)
-    const ratio = rawMax > 0 ? (val - minVal) / (maxVal - minVal) : 0
+    const val = period === "hari_ini" ? item.transaksi : item.omzet;
+    const x = padX + (idx * (chartWidth - padX * 2)) / (grafik.length - 1 || 1);
+    const ratio = rawMax > 0 ? (val - minVal) / (maxVal - minVal) : 0;
     const y =
-      chartHeight - padBottom - ratio * (chartHeight - padTop - padBottom)
-    return { ...item, val, x, y }
-  })
+      chartHeight - padBottom - ratio * (chartHeight - padTop - padBottom);
+    return { ...item, val, x, y };
+  });
 
   const linePath = points
     .map(
       (pt, idx) =>
-        `${idx === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`,
+        `${idx === 0 ? "M" : "L"} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`,
     )
-    .join(' ')
+    .join(" ");
 
   const areaPath =
     points.length > 0
       ? `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${chartHeight - padBottom} L ${points[0].x.toFixed(1)} ${chartHeight - padBottom} Z`
-      : ''
+      : "";
 
   const activePoint =
     selectedPointIdx !== null && points[selectedPointIdx]
       ? points[selectedPointIdx]
-      : null
+      : null;
 
   async function handleLogout() {
-    setSigningOut(true)
-    await signOut()
-    router.replace('/auth/login')
+    setSigningOut(true);
+    await signOut();
+    router.replace("/auth/login");
   }
 
-  const periodLabel = period === 'hari_ini' ? 'Hari ini' : 'Bulan ini'
+  const periodLabel = period === "hari_ini" ? "Hari ini" : "Bulan ini";
 
   return (
     <div className="min-h-screen bg-[#F9F7F6] flex justify-center">
@@ -456,7 +455,7 @@ export default function AdminDashboardClient() {
 
           <button
             type="button"
-            onClick={() => setDrawerOpen(true)}
+            onClick={() => setProfileOpen(true)}
             aria-label="Profil Admin"
             className="w-9 h-9 rounded-full bg-[#2C3E4C] flex items-center justify-center overflow-hidden ring-2 ring-red-100"
           >
@@ -500,7 +499,7 @@ export default function AdminDashboardClient() {
                   height="10"
                   viewBox="0 0 12 12"
                   fill="currentColor"
-                  className={`transition-transform ${periodOpen ? 'rotate-180' : ''}`}
+                  className={`transition-transform ${periodOpen ? "rotate-180" : ""}`}
                 >
                   <path d="M2.5 4.5L6 8.5L9.5 4.5H2.5Z" />
                 </svg>
@@ -509,21 +508,21 @@ export default function AdminDashboardClient() {
               {periodOpen && (
                 <div className="absolute right-0 mt-1.5 w-40 bg-white rounded-xl shadow-lg border border-zinc-100 py-1 z-30">
                   {[
-                    { key: 'hari_ini', label: 'Hari ini' },
-                    { key: 'bulan_ini', label: 'Bulan ini' },
+                    { key: "hari_ini", label: "Hari ini" },
+                    { key: "bulan_ini", label: "Bulan ini" },
                   ].map((item) => (
                     <button
                       key={item.key}
                       type="button"
                       onClick={() => {
-                        setPeriod(item.key as PeriodKey)
-                        setPeriodOpen(false)
-                        setPdfNotice(null)
+                        setPeriod(item.key as PeriodKey);
+                        setPeriodOpen(false);
+                        setPdfNotice(null);
                       }}
                       className={`w-full text-left px-3.5 py-2 text-xs font-medium transition-colors ${
                         period === item.key
-                          ? 'bg-red-50 text-[#C62828] font-semibold'
-                          : 'text-zinc-700 hover:bg-zinc-50'
+                          ? "bg-red-50 text-[#C62828] font-semibold"
+                          : "text-zinc-700 hover:bg-zinc-50"
                       }`}
                     >
                       {item.label}
@@ -538,7 +537,7 @@ export default function AdminDashboardClient() {
             <div className="grid grid-cols-2 gap-3">
               <div className="rounded-2xl p-3.5 bg-gradient-to-br from-[#D32F2F] via-[#B71C1C] to-[#8C1317] text-white shadow-sm">
                 <p className="text-[11px] text-red-100 font-medium">
-                  Omzet {period === 'hari_ini' ? 'hari ini' : 'bulan ini'}
+                  Omzet {period === "hari_ini" ? "hari ini" : "bulan ini"}
                 </p>
                 <p className="text-[19px] font-extrabold tracking-tight mt-1 leading-snug">
                   {formatRupiah(currentSummary.omzet)}
@@ -637,7 +636,7 @@ export default function AdminDashboardClient() {
                 <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
                 <rect x="6" y="14" width="12" height="8" />
               </svg>
-              <span>{printingPdf ? 'Mencetak…' : 'Cetak Laporan'}</span>
+              <span>{printingPdf ? "Mencetak…" : "Cetak Laporan"}</span>
             </button>
           </div>
 
@@ -657,14 +656,11 @@ export default function AdminDashboardClient() {
                   Ringkasan Penjualan
                 </h3>
                 <p className="text-[11.5px] text-zinc-500 mt-0.5">
-                  {period === 'hari_ini'
-                    ? 'Keramaian pesanan per jam (09.00 - 22.00 WIB)'
-                    : 'Tren omzet harian sepanjang bulan ini'}
+                  {period === "hari_ini"
+                    ? "Keramaian pesanan per jam (09.00 - 22.00 WIB)"
+                    : "Tren omzet harian sepanjang bulan ini"}
                 </p>
               </div>
-              <span className="text-[10.5px] text-[#B82025] bg-[#FBE9E7] px-2.5 py-1 rounded-full font-semibold shrink-0">
-                Geser →
-              </span>
             </div>
 
             {activePoint && (
@@ -673,7 +669,7 @@ export default function AdminDashboardClient() {
                   {activePoint.sublabel}
                 </span>
                 <span className="font-bold text-[#B82025]">
-                  {activePoint.transaksi} pesanan ·{' '}
+                  {activePoint.transaksi} pesanan ·{" "}
                   {formatRupiah(activePoint.omzet)}
                 </span>
               </div>
@@ -705,19 +701,21 @@ export default function AdminDashboardClient() {
                     </linearGradient>
                   </defs>
 
-                  {[padTop, (padTop + (chartHeight - padBottom)) / 2, chartHeight - padBottom].map(
-                    (yPos) => (
-                      <line
-                        key={yPos}
-                        x1={padX}
-                        y1={yPos}
-                        x2={chartWidth - padX}
-                        y2={yPos}
-                        stroke="#EAD7D5"
-                        strokeWidth="1"
-                      />
-                    ),
-                  )}
+                  {[
+                    padTop,
+                    (padTop + (chartHeight - padBottom)) / 2,
+                    chartHeight - padBottom,
+                  ].map((yPos) => (
+                    <line
+                      key={yPos}
+                      x1={padX}
+                      y1={yPos}
+                      x2={chartWidth - padX}
+                      y2={yPos}
+                      stroke="#EAD7D5"
+                      strokeWidth="1"
+                    />
+                  ))}
 
                   {areaPath && <path d={areaPath} fill="url(#salesFill)" />}
 
@@ -733,13 +731,13 @@ export default function AdminDashboardClient() {
                   )}
 
                   {points.map((pt, idx) => {
-                    const isSelected = selectedPointIdx === idx
+                    const isSelected = selectedPointIdx === idx;
                     const topLabel =
                       pt.val > 0
-                        ? period === 'hari_ini'
+                        ? period === "hari_ini"
                           ? `${pt.transaksi}`
                           : `${Math.round(pt.omzet / 1000)}rb`
-                        : ''
+                        : "";
 
                     return (
                       <g
@@ -766,8 +764,8 @@ export default function AdminDashboardClient() {
                         <circle
                           cx={pt.x}
                           cy={pt.y}
-                          r={isSelected ? '5.2' : '3.8'}
-                          fill={isSelected ? '#C62828' : '#FFFFFF'}
+                          r={isSelected ? "5.2" : "3.8"}
+                          fill={isSelected ? "#C62828" : "#FFFFFF"}
                           stroke="#C62828"
                           strokeWidth="2.2"
                         />
@@ -776,13 +774,13 @@ export default function AdminDashboardClient() {
                           y={chartHeight - 6}
                           textAnchor="middle"
                           fontSize="10.5"
-                          fontWeight={isSelected ? '700' : '500'}
-                          fill={isSelected ? '#B82025' : '#71717A'}
+                          fontWeight={isSelected ? "700" : "500"}
+                          fill={isSelected ? "#B82025" : "#71717A"}
                         >
                           {pt.label}
                         </text>
                       </g>
-                    )
+                    );
                   })}
                 </svg>
               </div>
@@ -870,7 +868,15 @@ export default function AdminDashboardClient() {
           onClose={() => setDrawerOpen(false)}
           onLogout={handleLogout}
         />
+
+        <ProfileInfoModal
+          open={profileOpen}
+          fallbackRole="admin"
+          signingOut={signingOut}
+          onClose={() => setProfileOpen(false)}
+          onLogout={handleLogout}
+        />
       </div>
     </div>
-  )
+  );
 }

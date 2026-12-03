@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { signOut } from '@/features/auth/auth-actions'
+import ProfileInfoModal from '@/components/auth/profile-info-modal'
 
 type MasterTab = 'menu' | 'kategori' | 'topping' | 'akun'
 
@@ -270,6 +271,7 @@ export default function KelolaDataClient() {
   const [searchQuery, setSearchQuery] = useState('')
   const [items, setItems] = useState<MasterItem[]>(INITIAL_ITEMS)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [profileOpen, setProfileOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
 
   // State Modal Tambah / Edit
@@ -410,7 +412,7 @@ export default function KelolaDataClient() {
 
           <button
             type="button"
-            onClick={() => setDrawerOpen(true)}
+            onClick={() => setProfileOpen(true)}
             aria-label="Profil Admin"
             className="w-9 h-9 rounded-full bg-[#2C3E4C] flex items-center justify-center overflow-hidden ring-2 ring-red-100"
           >
@@ -444,24 +446,24 @@ export default function KelolaDataClient() {
           {/* 4 Pill Filter Tab: Menu, Kategori, Topping, Akun */}
           <div className="flex items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar">
             {(Object.keys(TAB_CONFIG) as MasterTab[]).map((tabKey) => {
-              const isActive = activeTab === tabKey
+              const isActive = activeTab === tabKey;
               return (
                 <button
                   key={tabKey}
                   type="button"
                   onClick={() => {
-                    setActiveTab(tabKey)
-                    setSearchQuery('')
+                    setActiveTab(tabKey);
+                    setSearchQuery("");
                   }}
                   className={`px-4 py-2 rounded-full text-[13px] transition-colors shrink-0 ${
                     isActive
-                      ? 'bg-[#C62828] text-white font-bold shadow-xs'
-                      : 'bg-white text-[#7A6A68] font-medium border border-[#EAD7D5] hover:border-red-300'
+                      ? "bg-[#C62828] text-white font-bold shadow-xs"
+                      : "bg-white text-[#7A6A68] font-medium border border-[#EAD7D5] hover:border-red-300"
                   }`}
                 >
                   {TAB_CONFIG[tabKey].label}
                 </button>
-              )
+              );
             })}
           </div>
 
@@ -504,11 +506,11 @@ export default function KelolaDataClient() {
                     <span
                       className={`px-3 py-1 rounded-full text-[11px] font-bold ${
                         item.aktif
-                          ? 'bg-[#E6F4EA] text-[#1E7E34]'
-                          : 'bg-[#EFECEB] text-[#6E6564]'
+                          ? "bg-[#E6F4EA] text-[#1E7E34]"
+                          : "bg-[#EFECEB] text-[#6E6564]"
                       }`}
                     >
-                      {item.aktif ? 'Aktif' : 'Nonaktif'}
+                      {item.aktif ? "Aktif" : "Nonaktif"}
                     </span>
 
                     <button
@@ -672,7 +674,7 @@ export default function KelolaDataClient() {
                   />
                 </div>
 
-                {activeTab === 'menu' && (
+                {activeTab === "menu" && (
                   <div>
                     <label className="block text-xs font-semibold text-zinc-700 mb-1">
                       Kategori
@@ -689,7 +691,7 @@ export default function KelolaDataClient() {
                   </div>
                 )}
 
-                {(activeTab === 'menu' || activeTab === 'topping') && (
+                {(activeTab === "menu" || activeTab === "topping") && (
                   <div>
                     <label className="block text-xs font-semibold text-zinc-700 mb-1">
                       Harga (Rp)
@@ -706,19 +708,19 @@ export default function KelolaDataClient() {
                   </div>
                 )}
 
-                {(activeTab === 'kategori' || activeTab === 'akun') && (
+                {(activeTab === "kategori" || activeTab === "akun") && (
                   <div>
                     <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                      {activeTab === 'akun' ? 'Role & Username' : 'Keterangan'}
+                      {activeTab === "akun" ? "Role & Username" : "Keterangan"}
                     </label>
                     <input
                       type="text"
                       value={formKeterangan}
                       onChange={(e) => setFormKeterangan(e.target.value)}
                       placeholder={
-                        activeTab === 'akun'
-                          ? 'Contoh: Kasir · @kasir2'
-                          : 'Deskripsi singkat kategori'
+                        activeTab === "akun"
+                          ? "Contoh: Kasir · @kasir2"
+                          : "Deskripsi singkat kategori"
                       }
                       className="w-full h-10 px-3.5 rounded-xl border border-zinc-200 text-sm focus:outline-none focus:border-[#C62828]"
                     />
@@ -815,7 +817,7 @@ export default function KelolaDataClient() {
                   disabled={signingOut}
                   className="w-full py-2.5 rounded-xl border border-red-200 text-[#C62828] text-sm font-semibold hover:bg-red-50 disabled:opacity-60 transition-colors"
                 >
-                  {signingOut ? 'Keluar...' : 'Keluar Akun'}
+                  {signingOut ? "Keluar..." : "Keluar Akun"}
                 </button>
               </aside>
               <button
@@ -827,7 +829,15 @@ export default function KelolaDataClient() {
             </div>
           </div>
         )}
+
+        <ProfileInfoModal
+          open={profileOpen}
+          fallbackRole="admin"
+          signingOut={signingOut}
+          onClose={() => setProfileOpen(false)}
+          onLogout={handleLogout}
+        />
       </div>
     </div>
-  )
+  );
 }

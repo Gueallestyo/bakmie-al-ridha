@@ -54,6 +54,10 @@ function getLocalDateString(dateInput?: string | Date): string {
   return date.toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' })
 }
 
+function NextResponseError(message: string, status: number) {
+  return Response.json({ error: message }, { status })
+}
+
 export async function GET() {
   const { profile, errorResponse } = await requireKasirOrAdminApi()
 
@@ -201,20 +205,52 @@ export async function POST(request: Request) {
         .order('id_kuota', { ascending: false })
         .limit(1)
 
-      const kuota = kuotaRows?.[0]
-
-      if (kuotaError || !kuota) {
-        await admin.from('kuota_harian').insert({
-          id_menu: idMenu,
-          tanggal: today,
-          kuota_awal: 0,
-          sisa_porsi: 0,
-          ambang_peringatan: 0,
-        })
+      if (kuotaError) {
         return NextResponseError(
-          'Sisa porsi untuk salah satu menu tidak mencukupi.',
-          400,
+          `Gagal memeriksa kuota harian menu: ${kuotaError.message}`,
+          500,
         )
+      }
+
+      let kuota = kuotaRows?.[0]
+
+      if (!kuota) {
+        const { data: menuData, error: menuError } = await admin
+          .from('menu')
+          .select('kuota_default, ambang_default, status_aktif')
+          .eq('id_menu', idMenu)
+          .single()
+
+        if (menuError || !menuData) {
+          return NextResponseError(
+            'Menu tidak ditemukan saat memeriksa kuota.',
+            400,
+          )
+        }
+
+        const defaultKuota = Math.max(0, Number(menuData.kuota_default ?? 0))
+        const defaultAmbang = Math.max(0, Number(menuData.ambang_default ?? 0))
+
+        const { data: insertedKuota, error: insertKuotaError } = await admin
+          .from('kuota_harian')
+          .insert({
+            id_menu: idMenu,
+            tanggal: today,
+            kuota_awal: defaultKuota,
+            sisa_porsi: defaultKuota,
+            ambang_peringatan: defaultAmbang,
+          })
+          .select('id_kuota, sisa_porsi, ambang_peringatan')
+          .single()
+
+        if (insertKuotaError || !insertedKuota) {
+          return NextResponseError(
+            `Gagal menginisialisasi kuota harian: ${insertKuotaError?.message || 'Unknown error'}`,
+            500,
+          )
+        }
+
+        kuota = insertedKuota
       }
 
       const sisaSekarang = Number(kuota.sisa_porsi ?? 0)
@@ -276,7 +312,11 @@ export async function POST(request: Request) {
     }
 
     for (const item of items) {
-      if (item.detail_topping && Array.isArray(item.detail_topping) && item.detail_topping.length > 0) {
+      if (
+        item.detail_topping &&
+        Array.isArray(item.detail_topping) &&
+        item.detail_topping.length > 0
+      ) {
         const { data: detailCreated } = await admin
           .from('detail_pesanan')
           .select('id_detail')
@@ -295,7 +335,10 @@ export async function POST(request: Request) {
             .insert(toppingRows)
 
           if (toppingError) {
-            await admin.from('detail_pesanan').delete().eq('id_pesanan', idPesanan)
+            await admin
+              .from('detail_pesanan')
+              .delete()
+              .eq('id_pesanan', idPesanan)
             await admin.from('pesanan').delete().eq('id_pesanan', idPesanan)
             return NextResponseError(
               `Gagal menyimpan detail topping: ${toppingError.message || 'Unknown error'}`,
@@ -347,14 +390,168 @@ export async function POST(request: Request) {
       },
       { status: 201 },
     )
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : 'Unknown error'
     return NextResponseError(
-      `Terjadi kesalahan saat membuat pesanan: ${err?.message || 'Unknown error'}`,
+      `Terjadi kesalahan saat membuat pesanan: ${message}`,
       500,
     )
   }
 }
 
-function NextResponseError(message: string, status: number) {
-  return Response.json({ error: message }, { status })
+export async function DELETE(request: Request) {
+  const { profile, errorResponse } = await requireKasirOrAdminApi()
+
+  if (errorResponse) {
+    return errorResponse
+  }
+
+  try {
+    const { searchParams } = new URL(request.url)
+    const queryId = searchParams.get('id_pesanan')?.trim()
+
+    let targetIds: string[] = []
+    if (queryId) {
+      targetIds = [queryId]
+    } else {
+      try {
+        const body = await request.json()
+        if (Array.isArray(body?.ids)) {
+          targetIds = body.ids
+            .map((id: unknown) => String(id ?? '').trim())
+            .filter(Boolean)
+        }
+      } catch {
+        targetIds = []
+      }
+    }
+
+    if (targetIds.length === 0) {
+      return NextResponseError(
+        'ID pesanan wajib diisi untuk menghapus riwayat pesanan.',
+        400,
+      )
+    }
+
+    const admin = createAdminClient()
+
+    const { data: existingRows, error: fetchError } = await admin
+      .from('pesanan')
+      .select('id_pesanan, id_kasir, status_pesanan')
+      .in('id_pesanan', targetIds)
+
+    if (fetchError) {
+      return NextResponseError(
+        `Gagal memeriksa riwayat pesanan: ${fetchError.message}`,
+        500,
+      )
+    }
+
+    const rows = existingRows ?? []
+    if (rows.length === 0) {
+      return NextResponseError('Riwayat pesanan tidak ditemukan.', 404)
+    }
+
+    const authorizedRows =
+      profile.role === 'Kasir'
+        ? rows.filter((r) => r.id_kasir === profile.id_pengguna)
+        : rows
+
+    if (authorizedRows.length === 0) {
+      return NextResponseError(
+        'Anda tidak memiliki akses untuk menghapus riwayat pesanan ini.',
+        403,
+      )
+    }
+
+    const deletableIds = authorizedRows.map((r) => r.id_pesanan)
+
+    const { data: detailRows, error: detailFetchError } = await admin
+      .from('detail_pesanan')
+      .select('id_detail')
+      .in('id_pesanan', deletableIds)
+
+    if (detailFetchError) {
+      return NextResponseError(
+        `Gagal memeriksa detail pesanan: ${detailFetchError.message}`,
+        500,
+      )
+    }
+
+    const detailIds = (detailRows ?? []).map((d) => d.id_detail)
+    if (detailIds.length > 0) {
+      const { error: delToppingError } = await admin
+        .from('detail_topping')
+        .delete()
+        .in('id_detail', detailIds)
+
+      if (delToppingError) {
+        return NextResponseError(
+          `Gagal menghapus detail topping pesanan: ${delToppingError.message}`,
+          500,
+        )
+      }
+    }
+
+    const { error: delDetailError } = await admin
+      .from('detail_pesanan')
+      .delete()
+      .in('id_pesanan', deletableIds)
+
+    if (delDetailError) {
+      return NextResponseError(
+        `Gagal menghapus detail pesanan: ${delDetailError.message}`,
+        500,
+      )
+    }
+
+    const { error: delBayarError } = await admin
+      .from('pembayaran')
+      .delete()
+      .in('id_pesanan', deletableIds)
+
+    if (delBayarError) {
+      return NextResponseError(
+        `Gagal menghapus data pembayaran pesanan: ${delBayarError.message}`,
+        500,
+      )
+    }
+
+    const { error: delRiwayatError } = await admin
+      .from('riwayat_status_pesanan')
+      .delete()
+      .in('id_pesanan', deletableIds)
+
+    if (delRiwayatError) {
+      return NextResponseError(
+        `Gagal menghapus riwayat status pesanan: ${delRiwayatError.message}`,
+        500,
+      )
+    }
+
+    const { error: delPesananError } = await admin
+      .from('pesanan')
+      .delete()
+      .in('id_pesanan', deletableIds)
+
+    if (delPesananError) {
+      return NextResponseError(
+        `Gagal menghapus riwayat pesanan: ${delPesananError.message}`,
+        500,
+      )
+    }
+
+    return Response.json({
+      message: 'Riwayat pesanan berhasil dihapus.',
+      deletedIds: deletableIds,
+    })
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : 'Unknown error'
+    return NextResponseError(
+      `Terjadi kesalahan saat menghapus riwayat pesanan: ${message}`,
+      500,
+    )
+  }
 }

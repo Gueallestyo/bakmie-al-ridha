@@ -1,7 +1,24 @@
 'use server'
 
 import { createServerClient } from '@/lib/supabase/server'
+import { createClient } from '@supabase/supabase-js'
 import { redirect } from 'next/navigation'
+
+function getServiceSupabase() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+
+  if (!url || !serviceKey) {
+    throw new Error('Konfigurasi Supabase URL atau Service Role Key belum lengkap.')
+  }
+
+  return createClient(url, serviceKey, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+    },
+  })
+}
 
 export async function signIn(formData: FormData) {
   const email = String(formData.get('email') ?? '').trim().toLowerCase()
@@ -122,21 +139,38 @@ export async function gantiPassword({
     }
   }
 
-  const { error: flagError } = await supabase
-    .from('pengguna')
-    .update({ wajib_ganti_password: false })
-    .eq('id_pengguna', user.id)
+  try {
+    const adminSupabase = getServiceSupabase()
 
-  if (flagError) {
+    const { data: updatedProfile, error: flagError } = await adminSupabase
+      .from('pengguna')
+      .update({ wajib_ganti_password: false })
+      .eq('id_pengguna', user.id)
+      .select('wajib_ganti_password')
+      .single()
+
+    if (flagError || updatedProfile?.wajib_ganti_password !== false) {
+      console.error('Gagal update wajib_ganti_password:', flagError)
+      return {
+        success: false,
+        error:
+          'Password berhasil diubah, tetapi gagal memperbarui status akun. Periksa izin akses profil lalu coba lagi.',
+      }
+    }
+  } catch (err) {
+    console.error('Error service client saat update profil:', err)
     return {
       success: false,
       error:
-        'Password berhasil diubah, tetapi gagal memperbarui status akun. Silakan coba lagi.',
+        'Password berhasil diubah, tetapi konfigurasi server untuk memperbarui status akun belum siap.',
     }
   }
 
-  // Akhiri sesi lama agar pengguna masuk kembali menggunakan password baru
-  await supabase.auth.signOut()
+  try {
+    await supabase.auth.signOut()
+  } catch (signOutErr) {
+    console.error('Sign out setelah ganti password gagal:', signOutErr)
+  }
 
   return { success: true, error: null }
 }

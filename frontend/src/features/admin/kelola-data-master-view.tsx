@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { signOut } from '@/features/auth/auth-actions'
@@ -20,8 +20,10 @@ import {
   hapusTopping,
   tambahPorsiMenu,
   kurangiPorsiMenu,
+  uploadGambarMenu,
 } from '@/lib/api/admin'
 import MobileAdminDrawer from '@/components/layout/mobile-admin-drawer'
+import ProfileInfoModal from '@/components/auth/profile-info-modal'
 
 export type MasterCategoryTab = 'menu' | 'kategori' | 'topping'
 
@@ -34,7 +36,16 @@ export interface MasterDataRow {
   iconKind: 'noodle' | 'drink' | 'category' | 'topping'
   harga?: number
   kategori?: string
+  gambarUrl?: string | null
 }
+
+const ALLOWED_IMAGE_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+])
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024 // 2 MB
 
 function getJakartaToday(): string {
   return new Date().toLocaleDateString('en-CA', {
@@ -46,7 +57,34 @@ function formatRupiah(nominal: number): string {
   return `Rp${nominal.toLocaleString('id-ID')}`
 }
 
-function MasterRowIcon({ kind }: { kind: MasterDataRow['iconKind'] }) {
+function MasterRowIcon({
+  kind,
+  gambarUrl,
+  nama,
+}: {
+  kind: MasterDataRow['iconKind']
+  gambarUrl?: string | null
+  nama: string
+}) {
+  const [imgFailed, setImgFailed] = useState(false)
+
+  useEffect(() => {
+    setImgFailed(false)
+  }, [gambarUrl])
+
+  if (gambarUrl && gambarUrl.trim() !== '' && !imgFailed) {
+    return (
+      <div className="w-12 h-12 rounded-2xl overflow-hidden bg-[#F9F7F6] flex items-center justify-center shrink-0 border border-[#F3E2DF]">
+        <img
+          src={gambarUrl}
+          alt={nama}
+          onError={() => setImgFailed(true)}
+          className="w-full h-full object-cover"
+        />
+      </div>
+    )
+  }
+
   if (kind === 'noodle') {
     return (
       <div className="w-12 h-12 rounded-2xl bg-[#FDECE4] flex items-center justify-center shrink-0">
@@ -171,6 +209,9 @@ const MENU_PRESETS: Array<{
 
 export default function KelolaDataMasterView() {
   const router = useRouter()
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const objectUrlRef = useRef<string | null>(null)
+
   const [activeTab, setActiveTab] = useState<MasterCategoryTab>('menu')
   const [searchText, setSearchText] = useState('')
   const [rows, setRows] = useState<MasterDataRow[]>([])
@@ -184,6 +225,7 @@ export default function KelolaDataMasterView() {
   const [error, setError] = useState<string | null>(null)
   const [infoMessage, setInfoMessage] = useState<string | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [profileOpen, setProfileOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
   const [formOpen, setFormOpen] = useState(false)
   const [editingRow, setEditingRow] = useState<MasterDataRow | null>(null)
@@ -192,6 +234,11 @@ export default function KelolaDataMasterView() {
   const [kategoriInput, setKategoriInput] = useState('')
   const [hargaInput, setHargaInput] = useState('')
   const [aktifInput, setAktifInput] = useState(true)
+
+  // State unggah gambar menu (file & pratinjau)
+  const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null)
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null)
+  const [removeExistingImage, setRemoveExistingImage] = useState(false)
 
   const [selectedPreset, setSelectedPreset] = useState<string | null>(null)
   const [customNamaMenu, setCustomNamaMenu] = useState('')
@@ -207,6 +254,68 @@ export default function KelolaDataMasterView() {
 
   const tabMeta = MASTER_TAB_META[activeTab]
   const isMenuTab = activeTab === 'menu'
+
+  const revokeObjectPreview = useCallback(() => {
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current)
+      objectUrlRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      revokeObjectPreview()
+    }
+  }, [revokeObjectPreview])
+
+  const resetImageState = useCallback(
+    (initialUrl: string | null = null) => {
+      revokeObjectPreview()
+      setSelectedImageFile(null)
+      setImagePreviewUrl(initialUrl)
+      setRemoveExistingImage(false)
+      if (fileInputRef.current) {
+        fileInputRef.current.value = ''
+      }
+    },
+    [revokeObjectPreview],
+  )
+
+  function handleSelectImageFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0] ?? null
+    if (!file) return
+
+    if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+      setError('Format gambar harus JPG, PNG, atau WEBP.')
+      e.target.value = ''
+      return
+    }
+
+    if (file.size <= 0 || file.size > MAX_IMAGE_BYTES) {
+      setError('Ukuran gambar maksimal 2 MB.')
+      e.target.value = ''
+      return
+    }
+
+    setError(null)
+    revokeObjectPreview()
+    const nextObjectUrl = URL.createObjectURL(file)
+    objectUrlRef.current = nextObjectUrl
+
+    setSelectedImageFile(file)
+    setImagePreviewUrl(nextObjectUrl)
+    setRemoveExistingImage(false)
+  }
+
+  function handleClearImage() {
+    revokeObjectPreview()
+    setSelectedImageFile(null)
+    setImagePreviewUrl(null)
+    setRemoveExistingImage(true)
+    if (fileInputRef.current) {
+      fileInputRef.current.value = ''
+    }
+  }
 
   const loadData = useCallback(async () => {
     setLoading(true)
@@ -248,6 +357,7 @@ export default function KelolaDataMasterView() {
                 : 'noodle',
             harga: m.harga,
             kategori: m.kategori?.nama_kategori,
+            gambarUrl: m.gambar_url ?? null,
           })),
         )
       } else {
@@ -311,6 +421,13 @@ export default function KelolaDataMasterView() {
     return created?.id_kategori || (freshKategori[0]?.id_kategori ?? '')
   }
 
+  function handleCloseForm() {
+    if (saving) return
+    setFormOpen(false)
+    setEditingRow(null)
+    resetImageState(null)
+  }
+
   async function handleSubmitForm(e: React.FormEvent) {
     e.preventDefault()
     if (saving) return
@@ -358,7 +475,14 @@ export default function KelolaDataMasterView() {
           return
         }
 
+        let uploadedGambarUrl: string | null = null
+        if (selectedImageFile) {
+          const uploaded = await uploadGambarMenu(selectedImageFile)
+          uploadedGambarUrl = uploaded.publicUrl
+        }
+
         const namaMenuNorm = namaMenu.trim().replace(/\s+/g, ' ')
+
         await buatMenu({
           id_kategori: kategoriId,
           nama_menu: namaMenuNorm,
@@ -366,6 +490,7 @@ export default function KelolaDataMasterView() {
           kuota_default: kuotaDefault,
           ambang_default: ambangDefault,
           status_aktif: aktifInput,
+          gambar_url: uploadedGambarUrl,
         })
 
         setFormOpen(false)
@@ -374,6 +499,7 @@ export default function KelolaDataMasterView() {
         setKategoriInput('')
         setHargaInput('')
         setAktifInput(true)
+        resetImageState(null)
         setSelectedPreset(null)
         setCustomNamaMenu('')
         setTambahPorsiInput('')
@@ -400,9 +526,19 @@ export default function KelolaDataMasterView() {
 
       setSaving(true)
       try {
+        let nextGambarUrl: string | null | undefined = undefined
+
+        if (selectedImageFile) {
+          const uploaded = await uploadGambarMenu(selectedImageFile)
+          nextGambarUrl = uploaded.publicUrl
+        } else if (removeExistingImage) {
+          nextGambarUrl = null
+        }
+
         await ubahMenu({
           id_menu: editingRow.id,
           status_aktif: aktifInput,
+          ...(nextGambarUrl !== undefined ? { gambar_url: nextGambarUrl } : {}),
         })
 
         if (tambahPorsi > 0) {
@@ -422,6 +558,7 @@ export default function KelolaDataMasterView() {
         setFormOpen(false)
         setEditingRow(null)
         setAktifInput(true)
+        resetImageState(null)
         setEditTambahPorsi('')
         setEditKurangiPorsi('')
         setEditKuotaData(null)
@@ -544,6 +681,7 @@ export default function KelolaDataMasterView() {
     )
     setHargaInput(activeTab === 'topping' ? '4000' : '15000')
     setAktifInput(true)
+    resetImageState(null)
     setSelectedPreset(null)
     setCustomNamaMenu('')
     setTambahPorsiInput('')
@@ -559,6 +697,7 @@ export default function KelolaDataMasterView() {
     if (activeTab === 'menu') {
       setEditingRow(row)
       setAktifInput(row.aktif)
+      resetImageState(row.gambarUrl ?? null)
       setEditTambahPorsi('')
       setEditKurangiPorsi('')
       setEditKuotaData(null)
@@ -647,7 +786,7 @@ export default function KelolaDataMasterView() {
           </div>
           <button
             type="button"
-            onClick={() => setDrawerOpen(true)}
+            onClick={() => setProfileOpen(true)}
             aria-label="Profil Admin"
             className="w-9 h-9 rounded-full bg-[#2C3E4C] flex items-center justify-center overflow-hidden ring-2 ring-red-100"
           >
@@ -697,26 +836,26 @@ export default function KelolaDataMasterView() {
           <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
             {(Object.keys(MASTER_TAB_META) as MasterCategoryTab[]).map(
               (tabKey) => {
-                const isSelected = activeTab === tabKey
+                const isSelected = activeTab === tabKey;
                 return (
                   <button
                     key={tabKey}
                     type="button"
                     onClick={() => {
-                      setActiveTab(tabKey)
-                      setSearchText('')
-                      setError(null)
-                      setInfoMessage(null)
+                      setActiveTab(tabKey);
+                      setSearchText("");
+                      setError(null);
+                      setInfoMessage(null);
                     }}
                     className={`px-4 py-2 rounded-full text-[13px] transition-colors shrink-0 ${
                       isSelected
-                        ? 'bg-[#C62828] text-white font-bold shadow-xs'
-                        : 'bg-white text-[#7A6A68] font-medium border border-[#EAD7D5] hover:border-red-300'
+                        ? "bg-[#C62828] text-white font-bold shadow-xs"
+                        : "bg-white text-[#7A6A68] font-medium border border-[#EAD7D5] hover:border-red-300"
                     }`}
                   >
                     {MASTER_TAB_META[tabKey].label}
                   </button>
-                )
+                );
               },
             )}
           </div>
@@ -738,15 +877,23 @@ export default function KelolaDataMasterView() {
               </div>
             ) : (
               visibleRows.map((row) => {
-                const isDeletingThis = deletingId === row.id
+                const isDeletingThis = deletingId === row.id;
 
                 return (
                   <div
                     key={row.id}
-                    className="rounded-2xl border border-[#F3E2DF] bg-white px-3.5 py-3 flex items-center justify-between gap-3 shadow-[0_1px_2px_rgba(0,0,0,0.02)]"
+                    className={`rounded-2xl border px-3.5 py-3 flex items-center justify-between gap-3 shadow-[0_1px_2px_rgba(0,0,0,0.02)] ${
+                      row.aktif
+                        ? "border-[#F3E2DF] bg-white"
+                        : "border-zinc-200 bg-zinc-100/90 opacity-80"
+                    }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <MasterRowIcon kind={row.iconKind} />
+                      <MasterRowIcon
+                        kind={row.iconKind}
+                        gambarUrl={row.gambarUrl}
+                        nama={row.nama}
+                      />
                       <div className="min-w-0">
                         <p className="text-[14.5px] font-bold text-zinc-900 truncate">
                           {row.nama}
@@ -760,11 +907,11 @@ export default function KelolaDataMasterView() {
                       <span
                         className={`px-3 py-1 rounded-full text-[11px] font-bold ${
                           row.aktif
-                            ? 'bg-[#E6F4EA] text-[#1E7E34]'
-                            : 'bg-[#EFECEB] text-[#6E6564]'
+                            ? "bg-[#E6F4EA] text-[#1E7E34]"
+                            : "bg-[#EFECEB] text-[#6E6564]"
                         }`}
                       >
-                        {row.aktif ? 'Aktif' : 'Nonaktif'}
+                        {row.aktif ? "Aktif" : "Nonaktif"}
                       </span>
                       <button
                         type="button"
@@ -809,7 +956,7 @@ export default function KelolaDataMasterView() {
                       </button>
                     </div>
                   </div>
-                )
+                );
               })
             )}
           </div>
@@ -914,7 +1061,12 @@ export default function KelolaDataMasterView() {
                   Yakin hapus menu ini?
                 </h2>
                 <p className="text-xs text-zinc-600 leading-relaxed">
-                  Menu <span className="font-bold text-zinc-900">"{confirmTarget.nama}"</span> akan dihapus dari daftar menu aktif aplikasi dan database Supabase. Riwayat pesanan yang sudah ada tetap dipertahankan.
+                  Menu{" "}
+                  <span className="font-bold text-zinc-900">
+                    "{confirmTarget.nama}"
+                  </span>{" "}
+                  akan dihapus dari daftar menu aktif aplikasi dan database
+                  Supabase. Riwayat pesanan yang sudah ada tetap dipertahankan.
                 </p>
               </div>
 
@@ -933,7 +1085,7 @@ export default function KelolaDataMasterView() {
                   onClick={() => void handleConfirmDelete()}
                   className="h-10 px-4 rounded-xl bg-gradient-to-r from-[#D32F2F] to-[#8E1418] text-xs font-bold text-white hover:opacity-95 disabled:opacity-60 transition-opacity"
                 >
-                  {deletingId === confirmTarget.id ? 'Menghapus...' : 'Hapus'}
+                  {deletingId === confirmTarget.id ? "Menghapus..." : "Hapus"}
                 </button>
               </div>
             </div>
@@ -956,8 +1108,9 @@ export default function KelolaDataMasterView() {
                 </h2>
                 <button
                   type="button"
-                  onClick={() => setFormOpen(false)}
-                  className="text-xs font-semibold text-zinc-500 hover:text-zinc-900 px-2.5 py-1 rounded-lg bg-zinc-100"
+                  onClick={handleCloseForm}
+                  disabled={saving}
+                  className="text-xs font-semibold text-zinc-500 hover:text-zinc-900 px-2.5 py-1 rounded-lg bg-zinc-100 disabled:opacity-50"
                 >
                   Batal
                 </button>
@@ -970,7 +1123,7 @@ export default function KelolaDataMasterView() {
               )}
 
               <div className="p-4 space-y-4 flex-1 overflow-y-auto bg-white">
-                {activeTab === 'menu' && editingRow ? (
+                {activeTab === "menu" && editingRow ? (
                   <div className="space-y-3">
                     <div className="border border-zinc-200 rounded-lg p-3 bg-zinc-50 space-y-2.5">
                       <div className="flex items-center justify-between">
@@ -986,7 +1139,7 @@ export default function KelolaDataMasterView() {
                           Kategori
                         </span>
                         <span className="text-xs text-zinc-500">
-                          {editingRow.kategori ?? '-'}
+                          {editingRow.kategori ?? "-"}
                         </span>
                       </div>
                       <div className="flex items-center justify-between">
@@ -996,7 +1149,7 @@ export default function KelolaDataMasterView() {
                         <span className="text-xs text-zinc-500">
                           {editingRow.harga
                             ? formatRupiah(editingRow.harga)
-                            : '-'}
+                            : "-"}
                         </span>
                       </div>
                       <div className="space-y-1 pt-2 border-t border-zinc-200">
@@ -1006,20 +1159,20 @@ export default function KelolaDataMasterView() {
                         <div className="flex items-center gap-2">
                           <span
                             className={`text-[14px] font-bold ${
-                              sisaPorsi === 0 ? 'text-red-600' : 'text-zinc-900'
+                              sisaPorsi === 0 ? "text-red-600" : "text-zinc-900"
                             }`}
                           >
-                            {sisaPorsi ?? '-'} / {kuotaAwal ?? '-'}
+                            {sisaPorsi ?? "-"} / {kuotaAwal ?? "-"}
                           </span>
                           {statusKuotaText && (
                             <span
                               className={`text-[10px] font-semibold ${
                                 sisaPorsi === 0
-                                  ? 'text-red-500'
+                                  ? "text-red-500"
                                   : sisaPorsi !== undefined &&
                                       sisaPorsi <= ambangPeringatan
-                                    ? 'text-amber-600'
-                                    : 'text-emerald-600'
+                                    ? "text-amber-600"
+                                    : "text-emerald-600"
                               }`}
                             >
                               {statusKuotaText}
@@ -1027,6 +1180,56 @@ export default function KelolaDataMasterView() {
                           )}
                         </div>
                       </div>
+                    </div>
+
+                    {/* Unggah / Ubah Foto Menu */}
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="edit-upload-gambar-menu"
+                        className="block text-xs font-semibold text-zinc-700"
+                      >
+                        Gambar Menu (JPG, PNG, WEBP · Maks 2 MB)
+                      </label>
+
+                      <input
+                        ref={fileInputRef}
+                        id="edit-upload-gambar-menu"
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        onChange={handleSelectImageFile}
+                        className="block w-full text-xs text-zinc-700 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-[#FBE9E7] file:text-[#C62828] hover:file:bg-red-100 cursor-pointer"
+                      />
+
+                      {imagePreviewUrl && (
+                        <div className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-[#EAD7D5] bg-[#FDF8F7] p-2.5">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <img
+                              src={imagePreviewUrl}
+                              alt={`Preview ${editingRow.nama}`}
+                              className="w-14 h-14 rounded-xl object-cover border border-[#EAD7D5] shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <p className="text-[11.5px] font-bold text-zinc-900 truncate">
+                                {selectedImageFile
+                                  ? selectedImageFile.name
+                                  : "Gambar saat ini"}
+                              </p>
+                              <p className="text-[10.5px] text-zinc-500">
+                                {selectedImageFile
+                                  ? `${(selectedImageFile.size / 1024).toFixed(0)} KB · Siap diunggah`
+                                  : "Tersimpan di Supabase"}
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleClearImage}
+                            className="px-2.5 py-1 rounded-lg bg-white border border-[#EAD7D5] text-[11px] font-bold text-[#C62828] hover:bg-red-50 shrink-0"
+                          >
+                            Hapus
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     <div className="grid grid-cols-2 gap-2.5">
@@ -1068,7 +1271,7 @@ export default function KelolaDataMasterView() {
                       <span>Status Aktif</span>
                     </label>
                   </div>
-                ) : activeTab === 'menu' && !editingRow ? (
+                ) : activeTab === "menu" && !editingRow ? (
                   <div className="space-y-3">
                     <div>
                       <label className="block text-xs font-semibold text-zinc-700 mb-1.5">
@@ -1076,26 +1279,28 @@ export default function KelolaDataMasterView() {
                       </label>
                       <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto p-1">
                         {MENU_PRESETS.map((preset) => {
-                          const isChosen = selectedPreset === preset.nama_menu
+                          const isChosen = selectedPreset === preset.nama_menu;
                           return (
                             <button
                               key={preset.nama_menu}
                               type="button"
                               onClick={() => {
-                                setSelectedPreset(preset.nama_menu)
-                                setCustomNamaMenu(preset.nama_menu)
-                                setHargaInput(String(preset.harga))
-                                setTambahPorsiInput(String(preset.kuota_default))
+                                setSelectedPreset(preset.nama_menu);
+                                setCustomNamaMenu(preset.nama_menu);
+                                setHargaInput(String(preset.harga));
+                                setTambahPorsiInput(
+                                  String(preset.kuota_default),
+                                );
                               }}
                               className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors ${
                                 isChosen
-                                  ? 'bg-[#C62828] text-white border-[#C62828]'
-                                  : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:border-red-300'
+                                  ? "bg-[#C62828] text-white border-[#C62828]"
+                                  : "bg-zinc-50 text-zinc-700 border-zinc-200 hover:border-red-300"
                               }`}
                             >
                               {preset.nama_menu}
                             </button>
-                          )
+                          );
                         })}
                       </div>
                     </div>
@@ -1108,8 +1313,8 @@ export default function KelolaDataMasterView() {
                         type="text"
                         value={customNamaMenu || namaInput}
                         onChange={(e) => {
-                          setCustomNamaMenu(e.target.value)
-                          setNamaInput(e.target.value)
+                          setCustomNamaMenu(e.target.value);
+                          setNamaInput(e.target.value);
                         }}
                         placeholder="Contoh: Bakmie Spesial"
                         className="w-full h-10 px-3 rounded-xl border border-[#EAD7D5] text-xs text-zinc-900"
@@ -1161,6 +1366,54 @@ export default function KelolaDataMasterView() {
                       </div>
                     </div>
 
+                    {/* Unggah File Gambar Menu */}
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="create-upload-gambar-menu"
+                        className="block text-xs font-semibold text-zinc-700"
+                      >
+                        Unggah Gambar Menu (Opsional · JPG, PNG, WEBP · Maks 2 MB)
+                      </label>
+
+                      <input
+                        ref={fileInputRef}
+                        id="create-upload-gambar-menu"
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        onChange={handleSelectImageFile}
+                        className="block w-full text-xs text-zinc-700 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-[#FBE9E7] file:text-[#C62828] hover:file:bg-red-100 cursor-pointer"
+                      />
+
+                      {imagePreviewUrl && (
+                        <div className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-[#EAD7D5] bg-[#FDF8F7] p-2.5">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <img
+                              src={imagePreviewUrl}
+                              alt="Preview gambar menu baru"
+                              className="w-14 h-14 rounded-xl object-cover border border-[#EAD7D5] shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <p className="text-[11.5px] font-bold text-zinc-900 truncate">
+                                {selectedImageFile?.name ?? "Gambar terpilih"}
+                              </p>
+                              {selectedImageFile && (
+                                <p className="text-[10.5px] text-zinc-500">
+                                  {(selectedImageFile.size / 1024).toFixed(0)} KB · Siap diunggah
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleClearImage}
+                            className="px-2.5 py-1 rounded-lg bg-white border border-[#EAD7D5] text-[11px] font-bold text-[#C62828] hover:bg-red-50 shrink-0"
+                          >
+                            Hapus
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
                     <label className="flex items-center gap-2 text-xs font-semibold text-zinc-700 pt-1">
                       <input
                         type="checkbox"
@@ -1185,7 +1438,7 @@ export default function KelolaDataMasterView() {
                       />
                     </div>
 
-                    {activeTab === 'topping' && (
+                    {activeTab === "topping" && (
                       <div>
                         <label className="block text-xs font-semibold text-zinc-700 mb-1">
                           Harga Topping (Rp)
@@ -1216,7 +1469,7 @@ export default function KelolaDataMasterView() {
               <div className="p-4 border-t border-zinc-100 flex items-center justify-end gap-2 bg-white rounded-b-3xl">
                 <button
                   type="button"
-                  onClick={() => setFormOpen(false)}
+                  onClick={handleCloseForm}
                   disabled={saving}
                   className="h-10 px-4 rounded-xl border border-[#EAD7D5] text-xs font-semibold text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
                 >
@@ -1227,12 +1480,20 @@ export default function KelolaDataMasterView() {
                   disabled={saving}
                   className="h-10 px-5 rounded-xl bg-gradient-to-r from-[#D32F2F] to-[#8E1418] text-xs font-bold text-white hover:opacity-95 disabled:opacity-60"
                 >
-                  {saving ? 'Menyimpan...' : 'Simpan'}
+                  {saving ? "Menyimpan..." : "Simpan"}
                 </button>
               </div>
             </form>
           </div>
         )}
+
+        <ProfileInfoModal
+          open={profileOpen}
+          fallbackRole="admin"
+          signingOut={signingOut}
+          onClose={() => setProfileOpen(false)}
+          onLogout={handleLogout}
+        />
       </div>
     </div>
   )

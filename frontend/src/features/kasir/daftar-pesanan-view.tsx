@@ -4,9 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { signOut } from '@/features/auth/auth-actions'
-import { daftarPesanan, batalkanAtauRefundPesanan } from '@/lib/api/kasir'
+import {
+  daftarPesanan,
+  batalkanAtauRefundPesanan,
+  hapusRiwayatPesanan,
+} from '@/lib/api/kasir'
 import MobileAdminDrawer from '@/components/layout/mobile-admin-drawer'
 import type { OrderType } from '@/features/kasir/input-pesanan-view'
+import ProfileInfoModal from '@/components/auth/profile-info-modal'
 
 export type DaftarOrderStatus = 'Belum Dibayar' | 'Dibayar' | 'Batal' | 'Refund'
 
@@ -116,32 +121,6 @@ async function runWithTimeout<T>(
   }
 }
 
-async function requestHapusRiwayatPesanan(params: {
-  id_pesanan?: string
-  ids?: string[]
-}): Promise<void> {
-  const query = params.id_pesanan
-    ? `?id_pesanan=${encodeURIComponent(params.id_pesanan)}`
-    : ''
-
-  const response = await fetch(`/api/kasir/pesanan${query}`, {
-    method: 'DELETE',
-    headers: { 'Content-Type': 'application/json' },
-    body: params.ids ? JSON.stringify({ ids: params.ids }) : undefined,
-  })
-
-  if (!response.ok) {
-    let message = 'Gagal menghapus riwayat pesanan.'
-    try {
-      const data = await response.json()
-      if (data?.error) message = data.error
-    } catch {
-      // abaikan jika body bukan json
-    }
-    throw new Error(message)
-  }
-}
-
 export default function DaftarPesananView({
   highlightedOrderNumber,
   userRole = 'admin',
@@ -175,6 +154,7 @@ export default function DaftarPesananView({
   const [detailOrder, setDetailOrder] = useState<DaftarOrderItem | null>(null)
 
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [profileOpen, setProfileOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
 
   useEffect(() => {
@@ -265,7 +245,6 @@ export default function DaftarPesananView({
     })
   }, [orders, activeFilter])
 
-  // Riwayat selesai/final (Dibayar, Batal, Refund) yang aman dibersihkan jika sudah menumpuk
   const finishedOrderIds = useMemo(() => {
     return orders
       .filter(
@@ -441,7 +420,7 @@ export default function DaftarPesananView({
           )
         }
         await runWithTimeout(
-          requestHapusRiwayatPesanan({ id_pesanan: order.idPesanan }),
+          hapusRiwayatPesanan({ id_pesanan: order.idPesanan }),
         )
         if (!isMountedRef.current) return
         setOrders((prev) =>
@@ -452,7 +431,7 @@ export default function DaftarPesananView({
         )
       } else {
         const ids = confirmDeleteHistory.ids
-        await runWithTimeout(requestHapusRiwayatPesanan({ ids }))
+        await runWithTimeout(hapusRiwayatPesanan({ ids }))
         if (!isMountedRef.current) return
         const idSet = new Set(ids)
         setOrders((prev) =>
@@ -525,21 +504,16 @@ export default function DaftarPesananView({
 
           <button
             type="button"
-            onClick={() => setDrawerOpen(true)}
+            onClick={() => setProfileOpen(true)}
             aria-label="Profil Kasir"
             className="w-9 h-9 rounded-full bg-[#2C3E4C] flex items-center justify-center overflow-hidden ring-2 ring-red-100"
           >
-            <svg width="26" height="26" viewBox="0 0 32 32" fill="none">
-              <circle cx="16" cy="11" r="5" fill="#F3C6A5" />
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="8.5" r="3.5" fill="#F3C6A5" />
               <path
-                d="M11 10.5C11 7.8 13.2 6 16 6C18.8 6 21 10.5C20.2 9.2 18.5 8.6 16 8.6C13.5 8.6 11.8 9.2 11 10.5Z"
-                fill="#1F2933"
-              />
-              <path
-                d="M7 27C7 22.4 10.8 19.5 16 19.5C21.2 19.5 25 27"
+                d="M5.5 19.5C5.5 16.2 8.4 14 12 14C15.6 14 18.5 16.2 18.5 19.5"
                 fill="#1E293B"
               />
-              <path d="M14.5 19.5L16 24L17.5 19.5H14.5Z" fill="#FFFFFF" />
             </svg>
           </button>
         </header>
@@ -550,7 +524,7 @@ export default function DaftarPesananView({
             Daftar Pesanan
           </h1>
           <p className="text-[12.5px] text-red-100/90 mt-0.5 font-normal">
-            Kasir{highlightedOrderNumber ? ` · #${highlightedOrderNumber}` : ''}
+            Kasir{highlightedOrderNumber ? ` · #${highlightedOrderNumber}` : ""}
           </p>
         </section>
 
@@ -568,48 +542,72 @@ export default function DaftarPesananView({
         )}
 
         {/* Konten Utama Daftar Pesanan */}
-        <main className="px-4 pt-4 space-y-3.5 flex-1">
-          {/* Filter Pills + Tombol Bersihkan Riwayat Selesai */}
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
-              {(['Semua', 'Belum', 'Dibayar', 'Batal', 'Refund'] as const).map(
-                (chip) => {
-                  const isSelected = activeFilter === chip
-                  return (
-                    <button
-                      key={chip}
-                      type="button"
-                      onClick={() => setActiveFilter(chip)}
-                      className={`px-3.5 py-1.5 rounded-full text-[12px] transition-colors shrink-0 ${
-                        isSelected
-                          ? 'bg-[#C62828] text-white font-bold shadow-xs'
-                          : 'bg-white text-[#6E6564] font-medium border border-[#EAD7D5] hover:border-red-300'
-                      }`}
-                    >
-                      {chip}
-                    </button>
-                  )
-                },
-              )}
-            </div>
+        <main className="px-4 pt-4 space-y-3 flex-1">
+          {/* Filter Pills */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+            {(["Semua", "Belum", "Dibayar", "Batal", "Refund"] as const).map(
+              (chip) => {
+                const isSelected = activeFilter === chip;
+                return (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => setActiveFilter(chip)}
+                    className={`px-3.5 py-1.5 rounded-full text-[12px] transition-colors shrink-0 ${
+                      isSelected
+                        ? "bg-[#C62828] text-white font-bold shadow-xs"
+                        : "bg-white text-[#6E6564] font-medium border border-[#EAD7D5] hover:border-red-300"
+                    }`}
+                  >
+                    {chip}
+                  </button>
+                );
+              },
+            )}
+          </div>
 
-            {finishedOrderIds.length > 0 && (
+          {/* Bar Aksi Hapus Riwayat Selesai */}
+          {finishedOrderIds.length > 0 && (
+            <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#F2E2DF] bg-[#FFF9F8] px-3.5 py-2.5">
+              <div className="min-w-0">
+                <p className="text-[11.5px] font-semibold text-[#5E5352] truncate">
+                  Riwayat selesai ({finishedOrderIds.length})
+                </p>
+                <p className="text-[10.5px] text-[#8A7B79] truncate">
+                  Dibayar, Batal, dan Refund
+                </p>
+              </div>
+
               <button
                 type="button"
                 disabled={deletingHistory}
                 onClick={() =>
                   setConfirmDeleteHistory({
-                    kind: 'bulk',
+                    kind: "bulk",
                     ids: finishedOrderIds,
                     label: `${finishedOrderIds.length} riwayat pesanan selesai (Dibayar / Batal / Refund)`,
                   })
                 }
-                className="px-2.5 py-1.5 rounded-full border border-[#EAD7D5] bg-[#FFFCFC] text-[11px] font-bold text-[#C62828] hover:bg-red-50 disabled:opacity-50 shrink-0 transition-colors"
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-[#E5C6C3] bg-white text-[11.5px] font-bold text-[#C62828] hover:bg-[#FBE9E7] hover:border-[#C62828] disabled:opacity-50 shrink-0 transition-colors shadow-[0_1px_1px_rgba(0,0,0,0.02)]"
               >
-                Hapus Riwayat ({finishedOrderIds.length})
+                <svg
+                  width="12.5"
+                  height="12.5"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <polyline points="3 6 5 6 21 6" />
+                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                </svg>
+                <span>Hapus Riwayat ({finishedOrderIds.length})</span>
               </button>
-            )}
-          </div>
+            </div>
+          )}
 
           {/* Daftar Kartu Pesanan */}
           {filteredOrders.length === 0 ? (
@@ -619,34 +617,33 @@ export default function DaftarPesananView({
           ) : (
             <div className="space-y-3">
               {filteredOrders.map((order) => {
-                const isBusy = processingOrderNumber === order.nomorPesanan
+                const isBusy = processingOrderNumber === order.nomorPesanan;
 
                 const accentClass =
-                  order.status === 'Belum Dibayar'
-                    ? 'bg-[#C62828]'
-                    : order.status === 'Dibayar'
-                      ? 'bg-[#1D7A36]'
-                      : order.status === 'Refund'
-                        ? 'bg-[#D97706]'
-                        : 'bg-[#A89F9E]'
+                  order.status === "Belum Dibayar"
+                    ? "bg-[#C62828]"
+                    : order.status === "Dibayar"
+                      ? "bg-[#1D7A36]"
+                      : order.status === "Refund"
+                        ? "bg-[#D97706]"
+                        : "bg-[#A89F9E]";
 
-                const badgeClass = getStatusBadgeClass(order.status)
+                const badgeClass = getStatusBadgeClass(order.status);
 
                 const isHighlighted =
                   highlightedOrderNumber &&
-                  order.nomorPesanan === highlightedOrderNumber
+                  order.nomorPesanan === highlightedOrderNumber;
 
                 const canDeleteSingleHistory =
-                  Boolean(order.idPesanan) && order.status !== 'Belum Dibayar'
+                  Boolean(order.idPesanan) && order.status !== "Belum Dibayar";
 
                 return (
                   <div
                     key={order.idPesanan || order.nomorPesanan}
                     className={`relative overflow-hidden rounded-2xl border bg-white pl-5 pr-4 py-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)] ${
-                      isHighlighted ? 'border-[#C62828]' : 'border-[#F2E2DF]'
+                      isHighlighted ? "border-[#C62828]" : "border-[#F2E2DF]"
                     }`}
                   >
-                    {/* Garis Aksen Status di Sisi Kiri */}
                     <span
                       aria-hidden="true"
                       className={`absolute left-0 top-0 bottom-0 w-1.5 ${accentClass}`}
@@ -674,7 +671,7 @@ export default function DaftarPesananView({
                             disabled={deletingHistory}
                             onClick={() =>
                               setConfirmDeleteHistory({
-                                kind: 'single',
+                                kind: "single",
                                 order,
                               })
                             }
@@ -710,8 +707,7 @@ export default function DaftarPesananView({
                       </p>
                     )}
 
-                    {/* Tombol Aksi Sesuai Status */}
-                    {order.status === 'Belum Dibayar' && (
+                    {order.status === "Belum Dibayar" && (
                       <div className="grid grid-cols-2 gap-2.5 mt-3">
                         <button
                           type="button"
@@ -727,12 +723,12 @@ export default function DaftarPesananView({
                           onClick={() => handleCancelOrder(order)}
                           className="h-9 rounded-full border border-[#C62828] bg-white text-[#C62828] text-[12.5px] font-bold hover:bg-red-50 disabled:opacity-50 transition-colors"
                         >
-                          {isBusy ? 'Membatalkan...' : 'Batalkan'}
+                          {isBusy ? "Membatalkan..." : "Batalkan"}
                         </button>
                       </div>
                     )}
 
-                    {order.status === 'Dibayar' && (
+                    {order.status === "Dibayar" && (
                       <div className="mt-3">
                         <button
                           type="button"
@@ -740,12 +736,11 @@ export default function DaftarPesananView({
                           onClick={() => handleRefundOrder(order)}
                           className="w-full h-9 rounded-full border border-[#C62828] bg-white text-[#C62828] text-[12.5px] font-bold hover:bg-red-50 disabled:opacity-50 transition-colors"
                         >
-                          {isBusy ? 'Memproses...' : 'Catat Refund'}
+                          {isBusy ? "Memproses..." : "Catat Refund"}
                         </button>
                       </div>
                     )}
 
-                    {/* Tombol Lihat Detail */}
                     <div className="mt-3">
                       <button
                         type="button"
@@ -756,7 +751,7 @@ export default function DaftarPesananView({
                       </button>
                     </div>
                   </div>
-                )
+                );
               })}
             </div>
           )}
@@ -775,11 +770,11 @@ export default function DaftarPesananView({
               type="text"
               value={reasonText}
               onChange={(e) => {
-                setReasonText(e.target.value)
-                if (errorMessage) setErrorMessage(null)
+                setReasonText(e.target.value);
+                if (errorMessage) setErrorMessage(null);
               }}
               placeholder="Wajib diisi"
-              style={{ color: '#000000', WebkitTextFillColor: '#000000' }}
+              style={{ color: "#000000", WebkitTextFillColor: "#000000" }}
               className="w-full h-12 px-4 rounded-2xl border border-[#EAD7D5] bg-white text-[13.5px] font-semibold text-black placeholder:text-[#7A6A68] focus:outline-none focus:border-[#C62828] focus:ring-2 focus:ring-red-100 transition-all"
             />
 
@@ -817,7 +812,7 @@ export default function DaftarPesananView({
             role="dialog"
             aria-modal="true"
             aria-labelledby="confirm-history-delete-title"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-4"
           >
             <div className="w-full max-w-[360px] rounded-2xl bg-white p-5 shadow-xl border border-[#F3E2DF] space-y-4">
               <div className="space-y-1.5">
@@ -828,7 +823,7 @@ export default function DaftarPesananView({
                   Yakin hapus riwayat pesanan?
                 </h2>
                 <p className="text-xs text-zinc-600 leading-relaxed">
-                  {confirmDeleteHistory.kind === 'single'
+                  {confirmDeleteHistory.kind === "single"
                     ? `Riwayat pesanan "${confirmDeleteHistory.order.nomorPesanan}" akan dihapus dari daftar riwayat.`
                     : `Sebanyak ${confirmDeleteHistory.label} akan dihapus karena sudah menumpuk.`}
                 </p>
@@ -849,7 +844,7 @@ export default function DaftarPesananView({
                   onClick={() => void handleConfirmDeleteHistory()}
                   className="h-10 px-4 rounded-xl bg-gradient-to-r from-[#D32F2F] to-[#8E1418] text-xs font-bold text-white hover:opacity-95 disabled:opacity-60 transition-opacity"
                 >
-                  {deletingHistory ? 'Menghapus...' : 'Hapus'}
+                  {deletingHistory ? "Menghapus..." : "Hapus"}
                 </button>
               </div>
             </div>
@@ -897,7 +892,6 @@ export default function DaftarPesananView({
               </div>
 
               <div className="space-y-4">
-                {/* Header Info */}
                 <div className="border-b border-[#F2E2DF] pb-3">
                   <div className="flex items-start justify-between gap-2 mb-1">
                     <p className="text-xl font-extrabold text-zinc-900">
@@ -915,13 +909,12 @@ export default function DaftarPesananView({
                     {formatDateTime(detailOrder.dibuatPada)}
                   </p>
                   <p className="text-[12px] text-[#7A6A68] mt-0.5">
-                    {detailOrder.jenisPesanan === 'dine_in'
-                      ? `Dine-in · Meja ${detailOrder.nomorMeja || '-'}`
-                      : 'Takeaway'}
+                    {detailOrder.jenisPesanan === "dine_in"
+                      ? `Dine-in · Meja ${detailOrder.nomorMeja || "-"}`
+                      : "Takeaway"}
                   </p>
                 </div>
 
-                {/* Detail Items */}
                 <div>
                   <h3 className="text-[12px] font-semibold text-[#7A6A68] mb-2">
                     Daftar Menu
@@ -937,10 +930,11 @@ export default function DaftarPesananView({
                         >
                           <div className="min-w-0 flex-1">
                             <p className="text-[13px] font-bold text-zinc-900 truncate">
-                              {item.nama_menu || '-'}
+                              {item.nama_menu || "-"}
                             </p>
                             <p className="text-[11px] text-[#7A6A68] mt-0.5">
-                              {item.jumlah} porsi · {formatRupiah(item.harga_satuan)}/porsi
+                              {item.jumlah} porsi ·{" "}
+                              {formatRupiah(item.harga_satuan)}/porsi
                             </p>
                             {item.catatan_khusus && (
                               <p className="text-[10.5px] text-[#C62828] mt-0.5 italic">
@@ -949,10 +943,10 @@ export default function DaftarPesananView({
                             )}
                             {(item.detail_topping ?? []).length > 0 && (
                               <p className="text-[10.5px] text-[#1D7A36] mt-0.5">
-                                Topping:{' '}
+                                Topping:{" "}
                                 {(item.detail_topping ?? [])
-                                  .map((t) => `${t.nama_topping || '-'}`)
-                                  .join(', ')}
+                                  .map((t) => `${t.nama_topping || "-"}`)
+                                  .join(", ")}
                               </p>
                             )}
                           </div>
@@ -965,7 +959,6 @@ export default function DaftarPesananView({
                   )}
                 </div>
 
-                {/* Pembayaran */}
                 <div className="border-t border-[#F2E2DF] pt-3">
                   <h3 className="text-[12px] font-semibold text-[#7A6A68] mb-2">
                     Pembayaran
@@ -975,10 +968,10 @@ export default function DaftarPesananView({
                       <span className="text-[#7A6A68]">Metode</span>
                       <span className="text-zinc-900 font-medium">
                         {detailOrder.pembayaran
-                          ? detailOrder.pembayaran.metode_pembayaran === 'qris'
-                            ? 'QRIS'
-                            : 'Tunai'
-                          : '-'}
+                          ? detailOrder.pembayaran.metode_pembayaran === "qris"
+                            ? "QRIS"
+                            : "Tunai"
+                          : "-"}
                       </span>
                     </div>
                     <div className="flex justify-between text-[12px]">
@@ -986,7 +979,7 @@ export default function DaftarPesananView({
                       <span className="text-zinc-900 font-medium tabular-nums">
                         {detailOrder.pembayaran
                           ? formatRupiah(detailOrder.pembayaran.jumlah_dibayar)
-                          : '-'}
+                          : "-"}
                       </span>
                     </div>
                     <div className="flex justify-between text-[12px]">
@@ -1040,7 +1033,7 @@ export default function DaftarPesananView({
           </div>
         )}
 
-        {/* Bottom Navigation Kasir (Pesanan & Daftar Aktif) */}
+        {/* Bottom Navigation Kasir */}
         <nav
           aria-label="Navigasi Kasir"
           className="fixed bottom-0 w-full max-w-[430px] bg-white border-t border-zinc-100 px-10 py-2 flex items-center justify-around z-20"
@@ -1100,7 +1093,15 @@ export default function DaftarPesananView({
           onClose={() => setDrawerOpen(false)}
           onLogout={handleLogout}
         />
+
+        <ProfileInfoModal
+          open={profileOpen}
+          fallbackRole={userRole}
+          signingOut={signingOut}
+          onClose={() => setProfileOpen(false)}
+          onLogout={handleLogout}
+        />
       </div>
     </div>
-  )
+  );
 }
