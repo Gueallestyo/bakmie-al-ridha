@@ -1,181 +1,84 @@
-﻿# Bakmie Al-Ridha
+﻿# PENGEMBANGAN APLIKASI KASIR DIGITAL DENGAN VALIDASI PORSI HARIAN DAN LAPORAN PENJUALAN PADA BAKMIE AL-RIDHA
 
-Aplikasi Kasir Digital dengan Validasi Porsi Harian dan Laporan Penjualan (berbasis PWA _mobile-first_ untuk **Admin/Owner** dan **Kasir** pada jam operasional kedai pukul 10.00–21.00 WIB).
+Sistem Point of Sale (POS) dan manajemen operasional harian berbasis web untuk **Bakmie Al-Ridha**. Aplikasi ini dirancang untuk mempercepat pencatatan transaksi kasir, memantau kuota porsi harian secara *real-time*, serta mempermudah pengelolaan data menu, kategori, topping, dan akun staf.
 
-## Ruang Lingkup & Ringkasan Fitur
+**URL Produksi:** [https://bakmie-al-ridha.netlify.app](https://bakmie-al-ridha.netlify.app)
 
-Aplikasi dirancang untuk dua peran pengguna (**Admin/Owner** dan **Kasir**) dengan cakupan utama:
+---
 
-- **Autentikasi & Hak Akses (`FR-01` / `UC-01`)**: Login staf (`username` & `password`), verifikasi kata sandi menggunakan `bcrypt`, sesi autentikasi/cookie serta RBAC pada lapisan antarmuka dan API *route handlers*.
-- **Data Master & Gambar Menu (`FR-02` / `UC-02`)**: Pengelolaan `kategori`, `menu`, `topping`, dan akun staf (`pengguna`) oleh **Admin/Owner** (tambah, ubah, aktif/nonaktif, serta hapus data master), termasuk unggah gambar menu (`JPG`, `PNG`, `WEBP`, maks. `2 MB`) ke *bucket* publik `menu-images` di Supabase Storage dengan *fallback* ilustrasi bawaan.
-- **Kuota Porsi Harian & Bulk Update (`FR-03` / `UC-03`)**: Pengaturan kuota awal dan ambang batas peringatan (`Aman`, `Hampir habis`, `Sold Out`) pada `kuota_harian` dan `menu`, termasuk aksi **+ Tambah** dan **- Kurangi** massal (**Semua Menu** atau **Per Kategori**) yang langsung tersimpan ke database, serta tampilan abu-abu/non-interaktif pada halaman Kuota untuk menu berstatus **Nonaktif**.
-- **Pesanan (`FR-03`, `FR-04` / `UC-04`)**: Pembuatan pesanan `dine_in` (wajib menyertakan nomor meja) atau `takeaway`, pemilihan menu, jumlah porsi (melalui tombol `-`/`+` maupun **input angka langsung** yang tervalidasi batas `sisa_porsi`), pilihan topping (`detail_topping`), catatan khusus (`detail_pesanan`), dan penyimpanan awal berstatus `dibuat` (Belum Dibayar) tanpa langsung memotong kuota.
-- **Pembayaran (`FR-05` / `UC-05`)**: Pencatatan dan validasi pembayaran metode `tunai` (dengan perhitungan kembalian bila uang diterima ≥ total pesanan) atau `qris` manual, pembaruan status pesanan menjadi `dibayar`, pengurangan `sisa_porsi`, dan pencatatan `riwayat_status_pesanan` dalam satu rangkaian transaksi basis data.
-- **Pembatalan & Refund (`FR-06` / `UC-06`)**: Pembatalan pesanan berstatus `dibuat` menjadi `batal` (kuota tetap), atau pencatatan `refund` untuk pesanan `dibayar` setelah pengembalian dana diproses (kuota dikembalikan hanya jika persiapan makanan belum dimulai). Transaksi `batal` dan `refund` dikecualikan dari perhitungan omzet dan tercatat pada `riwayat_status_pesanan`.
-- **Dashboard & Laporan Penjualan (`FR-07` / `UC-07`)**: Rekap omzet periode terpilih (hanya transaksi berstatus `dibayar`), rincian metode pembayaran (`tunai` dan `qris`), porsi terjual, menu terlaris, dan grafik omzet 7 hari.
+## Fitur Utama
 
-> Catatan ruang lingkup: Aplikasi tidak mencakup pemesanan mandiri pelanggan, integrasi *payment gateway* otomatis, *role* khusus dapur, manajemen stok bahan baku, *membership*, integrasi pihak ketiga, multi-cabang, maupun cetak struk *thermal*.
+### 1. Autentikasi & Hak Akses (RBAC)
+* Login staf berbasis email dan kata sandi menggunakan **Supabase Auth**.
+* Perlindungan rute dan peran pengguna (*Role-Based Access Control*) antara peran **Admin** dan **Kasir**.
+* Fitur wajib ganti kata sandi (`wajib_ganti_password`) untuk keamanan akun staf baru.
 
-## Aturan Perhitungan Bisnis
+### 2. Modul Kasir (`/kasir`)
+* **Input Pesanan (`/kasir`):** Pemilihan menu, kategori, dan *topping* dengan validasi ketersediaan kuota harian.
+* **Daftar Pesanan (`/kasir/daftar`):** Pemantauan antrean pesanan aktif beserta fitur pembatalan pesanan.
+* **Pembayaran (`/kasir/pembayaran`):** Pemrosesan pembayaran transaksi dan pembaruan status pesanan.
+* **Ringkasan Pesanan (`/kasir/ringkasan`):** Rekapitulasi transaksi harian untuk kebutuhan tutup kasir.
 
-- **Subtotal item**: `(harga_menu + total_harga_topping_terpilih) × jumlah_porsi`
-- **Total pesanan**: `∑ subtotal_item`
-- **Kembalian (tunai)**: `uang_diterima - total_pesanan` (syarat `uang_diterima ≥ total_pesanan`)
-- **Sisa porsi harian**: `kuota_awal - P_bayar + P_kembali` (`P_bayar` = porsi pesanan yang telah divalidasi/dibayar; `P_kembali` = porsi pesanan `refund` yang dikembalikan karena persiapan makanan belum dimulai; pesanan `dibuat` dan `batal` tidak mengurangi kuota; pesanan baru mensyaratkan `jumlah_diminta ≤ sisa_porsi`)
-- **Status porsi**: `Sold Out` jika `sisa_porsi = 0`; `Hampir habis` jika `0 < sisa_porsi ≤ ambang_peringatan`; `Aman` jika `sisa_porsi > ambang_peringatan`
-- **Omzet & porsi terjual**: Dihitung khusus dari transaksi berstatus `dibayar` pada periode terpilih (`Omzet tunai + Omzet QRIS = Omzet periode`); transaksi `batal` dan `refund` tidak dihitung.
+### 3. Modul Admin (`/admin`)
+* **Dashboard (`/admin`):** Ringkasan performa penjualan, jumlah transaksi, dan status operasional harian.
+* **Kelola Menu (`/admin/menu`):** Manajemen daftar menu lengkap dengan fitur unggah gambar menu.
+* **Kelola Kategori (`/admin/kategori`):** Pengaturan kategori produk.
+* **Kelola Data & Kuota Harian (`/admin/kelola-data`):** Pengaturan *topping* dan manajemen kuota porsi harian.
+* **Kelola Akun (`/admin/akun`):** Pembuatan dan pengelolaan akun staf beserta peran aksesnya.
 
-## Pembaruan Terkini (branch `dev` — Pasca-Checkpoint branc `main`)
+---
 
-- **Kuota Harian**: Baris status di bawah *Hari ini* diganti dengan panel **Ubah kuota awal & ambang** (**Semua Menu** / **Per Kategori** + **+ Tambah** / **- Kurangi** yang langsung tersimpan) dan tombol *Simpan Kuota* terpisah dihapus.
-- **Status Menu Nonaktif**: Menu yang dinonaktifkan pada **Kelola Data** tampil redup/non-interaktif pada halaman **Kuota**.
-- **Input Jumlah Pesanan Kasir**: Kasir dapat memasukkan angka pesanan langsung pada kotak input di antara tombol `-` dan `+`.
-- **Gambar Menu via Supabase Storage**: Penambahan *endpoint* `/api/admin/menu/upload`, dukungan kolom `gambar_url` pada `/api/admin/menu`, dan *file picker* + pratinjau pada form **Tambah / Edit Menu**.
+## Teknologi yang Digunakan
 
-## Teknologi Utama
+* **Frontend & Fullstack Framework:** Next.js 16 (App Router, Turbopack), React, TypeScript
+* **Styling & UI:** Tailwind CSS
+* **Backend & Database:** Supabase (PostgreSQL, Authentication, Storage)
+* **Deployment:** Netlify (`@netlify/plugin-nextjs`)
 
-- **Frontend & API Route Handlers**: Next.js 16.4.6 (App Router), React 19.3, TypeScript 5.1+, Node.js 24 LTS, PWA (`manifest.ts`, *service worker*)
-- **Basis Data, Storage & Auth**: PostgreSQL & Storage melalui Supabase (`@supabase/supabase-js` / `@supabase/ssr`) & `bcrypt` (`6.0.0`)
+---
 
 ## Struktur Proyek
 
 ```text
 BAKMIE-AL-RIDHA/
-├── .vscode/
 ├── frontend/
-│   ├── .next/
-│   ├── node_modules/
 │   ├── public/
-│   │   ├── icons/
-│   │   ├── images/
-│   │   ├── file.svg
-│   │   ├── globe.svg
-│   │   ├── next.svg
-│   │   ├── vercel.svg
-│   │   └── window.svg
+│   │   └── icons/                  # Aset ikon & PWA
 │   ├── src/
 │   │   ├── app/
-│   │   │   ├── admin/
-│   │   │   │   ├── akun/
-│   │   │   │   │   └── page.tsx
-│   │   │   │   ├── kategori/
-│   │   │   │   │   └── page.tsx
-│   │   │   │   ├── kelola-data/
-│   │   │   │   │   └── page.tsx
-│   │   │   │   ├── menu/
-│   │   │   │   │   └── page.tsx
-│   │   │   │   └── page.tsx
-│   │   │   ├── api/
-│   │   │   │   ├── admin/
-│   │   │   │   │   ├── dashboard/
-│   │   │   │   │   │   └── route.ts
-│   │   │   │   │   ├── kategori/
-│   │   │   │   │   │   └── route.ts
-│   │   │   │   │   ├── kuota/
-│   │   │   │   │   │   └── route.ts
-│   │   │   │   │   ├── menu/
-│   │   │   │   │   │   ├── upload/
-│   │   │   │   │   │   │   └── route.ts
-│   │   │   │   │   │   └── route.ts
-│   │   │   │   │   ├── topping/
-│   │   │   │   │   │   └── route.ts
-│   │   │   │   │   └── users/
-│   │   │   │   │       └── route.ts
-│   │   │   │   └── kasir/
-│   │   │   │       ├── pembatalan/
-│   │   │   │       │   └── route.ts
-│   │   │   │       ├── pembayaran/
-│   │   │   │       │   └── route.ts
-│   │   │   │       └── pesanan/
-│   │   │   │           └── route.ts
-│   │   │   ├── auth/
-│   │   │   │   ├── ganti-password/
-│   │   │   │   │   └── page.tsx
-│   │   │   │   └── login/
-│   │   │   │       └── page.tsx
-│   │   │   ├── kasir/
-│   │   │   │   ├── daftar/
-│   │   │   │   │   └── page.tsx
-│   │   │   │   ├── pembayaran/
-│   │   │   │   │   └── page.tsx
-│   │   │   │   ├── ringkasan/
-│   │   │   │   │   └── page.tsx
-│   │   │   │   └── page.tsx
-│   │   │   ├── favicon.ico
+│   │   │   ├── admin/              # Halaman modul Admin (dashboard, akun, kategori, kelola-data, menu)
+│   │   │   ├── api/                # Route Handlers API (admin & kasir)
+│   │   │   ├── auth/               # Halaman autentikasi (login & ganti-password)
+│   │   │   ├── kasir/              # Halaman modul Kasir (input, daftar, pembayaran, ringkasan)
 │   │   │   ├── globals.css
 │   │   │   ├── layout.tsx
 │   │   │   ├── manifest.ts
 │   │   │   └── page.tsx
 │   │   ├── components/
-│   │   │   ├── auth/
-│   │   │   │   ├── auth-loading.tsx
-│   │   │   │   ├── profile-info-modal.tsx
-│   │   │   │   ├── role-guard.tsx
-│   │   │   │   └── session-guard.tsx
-│   │   │   └── layout/
-│   │   │       └── mobile-admin-drawer.tsx
+│   │   │   ├── auth/               # Guard autentikasi, role, sesi & modal profil
+│   │   │   └── layout/             # Komponen navigasi/drawer responsif
 │   │   ├── features/
-│   │   │   ├── admin/
-│   │   │   │   ├── admin-dashboard-client.tsx
-│   │   │   │   ├── kelola-akun-view.tsx
-│   │   │   │   ├── kelola-data-client.tsx
-│   │   │   │   ├── kelola-data-master-view.tsx
-│   │   │   │   └── kuota-harian-view.tsx
-│   │   │   ├── auth/
-│   │   │   │   ├── akses-ditolak-view.tsx
-│   │   │   │   ├── auth-actions.tsx
-│   │   │   │   ├── ganti-password-form.tsx
-│   │   │   │   └── login-form.tsx
-│   │   │   ├── kasir/
-│   │   │   │   ├── daftar-pesanan-view.tsx
-│   │   │   │   ├── input-pesanan-view.tsx
-│   │   │   │   ├── kasir-storage.ts
-│   │   │   │   ├── pembayaran-view.tsx
-│   │   │   │   └── ringkasan-pesanan-view.tsx
-│   │   │   ├── kategori/
-│   │   │   │   └── kategori-actions.tsx
-│   │   │   ├── menu/
-│   │   │   │   └── menu-actions.tsx
-│   │   │   └── users/
-│   │   │       ├── admin-akun-client.tsx
-│   │   │       ├── akun-page-client.tsx
-│   │   │       ├── user-actions.tsx
-│   │   │       ├── user-form.tsx
-│   │   │       └── user-table.tsx
+│   │   │   ├── admin/              # Komponen tampilan & logika dashboard, kuota, dan master data
+│   │   │   ├── auth/               # Form login, ganti password & aksi autentikasi
+│   │   │   ├── kasir/              # Tampilan input, daftar, pembayaran, ringkasan & penyimpanan lokal
+│   │   │   ├── kategori/           # Aksi CRUD kategori
+│   │   │   ├── menu/               # Aksi CRUD menu
+│   │   │   └── users/              # Tabel, form & manajemen akun pengguna
 │   │   └── lib/
-│   │       ├── api/
-│   │       │   ├── admin.ts
-│   │       │   └── kasir.ts
-│   │       ├── auth/
-│   │       │   ├── rbac.ts
-│   │       │   └── role-permissions.ts
-│   │       └── supabase/
-│   │           ├── admin.ts
-│   │           ├── client.ts
-│   │           └── server.ts
-│   ├── .env.local
-│   ├── .gitignore
-│   ├── AGENTS.md
-│   ├── eslint.config.mjs
-│   ├── next-env.d.ts
+│   │       ├── api/                # Client helper API admin & kasir
+│   │       ├── auth/               # Konfigurasi RBAC & izin peran
+│   │       └── supabase/           # Konfigurasi Supabase client, server & admin
 │   ├── next.config.ts
 │   ├── package.json
-│   │   └── package-lock.json
-│   ├── proxy.ts
-│   ├── README.md
-│   ├── tsconfig.json
-│   └── tsconfig.tsbuildinfo
+│   └── tsconfig.json
 ├── supabase/
-│   ├── .temp/
 │   ├── migrations/
 │   │   ├── 20261124090742_create_initial_schema.sql
 │   │   ├── 20261124090811_create_pengguna_auth_profile.sql
 │   │   ├── 20261130000000_unique_nama_menu_lower.sql
 │   │   ├── 20261130000001_add_wajib_ganti_password.sql
 │   │   └── 20261201000100_seed_menu_aktual_bakmie_al_ridha.sql
-│   ├── .gitignore
 │   └── config.toml
-├── .gitignore
+├── netlify.toml                    # Konfigurasi build & runtime Next.js di Netlify
 ├── package.json
-│   └── package-lock.json
 └── README.md
